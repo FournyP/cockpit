@@ -31,23 +31,20 @@ export function hashOf(key) {
 /** A repository's checkouts from `git worktree list --porcelain`, the main one first; bare and prunable ones are left out. */
 export function parseWorktrees(text) {
   const out = [];
-  for (const block of text.split(/\n\n+/)) {
+  // git lists the main checkout first: in a bare repository that block is the bare one, and no checkout is main.
+  for (const [at, block] of text.split(/\n\n+/).entries()) {
     const lines = block.split("\n");
     const path = lines.find((l) => l.startsWith("worktree "))?.slice(9);
     if (!path || lines.some((l) => l === "bare" || l.startsWith("prunable"))) continue;
     const branch = lines.find((l) => l.startsWith("branch "))?.slice(7).replace(/^refs\/heads\//, "") ?? null;
-    out.push({ path, branch, main: out.length === 0 });
+    out.push({ path, branch, main: at === 0 });
   }
   return out;
 }
 
 /**
- * The spaces as nested rows. `info` lists `{ s, i, repo, place }` in Herdr's order, `repo` being `{ common, top, linked }`
- * or null outside git; `checkouts` maps a repository's common dir to its `parseWorktrees` list, once read. `saved` is
- * 2code's project list in its order, each entry once looked at carrying `kind`: "repo", or "group" for a folder outside
- * git with `children`, the repositories one level down. Saved repositories show with every checkout even with no space
- * open; with no list, a folder holding two repositories or more groups them. A collapsed group or repository hides what
- * it holds. Rows are `{ kind: "group" | "repo" | "checkout" | "space", key, depth, machine, ... }`.
+ * The spaces as rows to draw: groups from 2code's list (`saved`, each entry once looked at carrying `kind` and
+ * `children`), then each repository's checkouts from `checkouts` with the spaces on them.
  */
 export function spaceTree(info, checkouts = new Map(), saved = [], collapsed = new Set()) {
   const repos = new Map();
@@ -75,7 +72,7 @@ export function spaceTree(info, checkouts = new Map(), saved = [], collapsed = n
       const top = r.repo.top ?? r.place;
       if (!list.some((c) => c.path === top)) list.push({ path: top, branch: r.s.branch ?? null, main: !r.repo.linked });
     }
-    if (!list.some((c) => c.main)) list.unshift({ path: repo.main, branch: null, main: true });
+    if (!list.some((c) => c.main) && repo.key.endsWith("/.git")) list.unshift({ path: repo.main, branch: null, main: true });
     repo.checkouts = [...list.filter((c) => c.main), ...list.filter((c) => !c.main)];
   }
 
@@ -113,15 +110,16 @@ export function spaceTree(info, checkouts = new Map(), saved = [], collapsed = n
   const out = [];
   const space = (r, depth, tree, extra = {}) =>
     out.push({ kind: "space", key: r.s.id, depth, tree, linked: Boolean(r.repo?.linked), machine: r.s.machine ?? null, s: r.s, i: r.i, ...extra });
-  const emitRepo = (repo, depth) => {
+  const emitRepo = (repo, depth, parent = null) => {
     const open = !collapsed.has(repo.key);
-    out.push({ kind: "repo", key: repo.key, depth, machine: null, name: folderName(repo.main), path: repo.main, open, count: repo.checkouts.length });
+    out.push({ kind: "repo", key: repo.key, depth, parent, machine: null, name: folderName(repo.main), path: repo.main, open, count: repo.checkouts.length });
     if (!open) return;
     for (const c of repo.checkouts) {
       const label = c.branch ?? folderName(c.path);
       const here = repo.spaces.filter((r) => (r.repo.top ?? r.place) === c.path).sort((a, b) => a.i - b.i);
-      if (!here.length) out.push({ kind: "checkout", key: `c:${c.path}`, depth: depth + 1, machine: null, name: label, path: c.path, main: c.main });
-      for (const r of here) space(r, depth + 1, true, { label, shared: here.length > 1 });
+      const at = { top: c.path, repoMain: repo.main, branch: c.branch, main: c.main };
+      if (!here.length) out.push({ kind: "checkout", key: `c:${c.path}`, depth: depth + 1, machine: null, name: label, path: c.path, ...at });
+      for (const r of here) space(r, depth + 1, true, { label, shared: here.length > 1, ...at });
     }
   };
   for (const u of units) {
@@ -131,7 +129,7 @@ export function spaceTree(info, checkouts = new Map(), saved = [], collapsed = n
       const g = u.group;
       const key = `g:${g.path}`;
       const open = !collapsed.has(key);
-      out.push({ kind: "group", key, depth: 0, machine: null, name: g.name || folderName(g.path), path: g.path, open, count: g.members.length });
+      out.push({ kind: "group", key, depth: 0, parent: null, machine: null, name: g.name || folderName(g.path), path: g.path, open, count: g.members.length });
       if (!open) continue;
       for (const r of info.filter((x) => !x.repo && !x.s.machine && x.place === g.path)) space(r, 1, false);
       const rank = (m) => {
@@ -139,8 +137,16 @@ export function spaceTree(info, checkouts = new Map(), saved = [], collapsed = n
         return at >= 0 ? at : g.order.length + (Number.isFinite(m.at) ? m.at : 1e6);
       };
       const members = [...g.members].sort((a, b) => rank(a) - rank(b) || folderName(a.main).localeCompare(folderName(b.main)));
-      for (const m of members) emitRepo(m, 1);
+      for (const m of members) emitRepo(m, 1, g.path);
     }
   }
   return out;
+}
+
+/** `list` with the item at `from` moved to `to`. */
+export function moved(list, from, to) {
+  const next = [...list];
+  const [item] = next.splice(from, 1);
+  next.splice(to, 0, item);
+  return next;
 }

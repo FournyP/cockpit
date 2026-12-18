@@ -15,6 +15,7 @@ import { exec, readTextFile, writeTextFile, watchFolder, theme, settings, props,
 import * as hub from "./hub.js";
 import { take } from "./person.js";
 import { tokens, alpha, TEXT, RADIUS, Icon, Button, TextField, Toaster, Toggle, Skeleton, Empty, openMenu, keysIn, ownKey, ownKeystroke } from "./ui.js";
+import { fileItems } from "./repos.js";
 import { layoutName, CHAT_SUBJECT } from "./screens.js";
 import { lent, panelOpen } from "./commands.js";
 import { keyFor, keyText } from "./keymap.js";
@@ -734,6 +735,7 @@ export default class Code {
       { label: "Copy path", icon: "copy", command: `code:copy:${file}` },
       { label: "Reveal in Files", icon: "folder", command: `code:reveal:${file}` },
       { label: `Open in ${this.label ?? "your editor"}`, icon: "external", command: `code:outside:${file}` },
+      ...fileItems(file),
     ], { width: 220 });
   }
 
