@@ -17,7 +17,8 @@ import { UpdateTag, pending as pendingUpdate } from "./update.js";
 import { SettingsLink } from "./doctor.js";
 import { openUsage, forAccount, rowInFront } from "./usage.js";
 import { tokens, alpha, TEXT, RADIUS, Icon, Kbd, Button, SectionHeader, StageHeading, HoverCard, Hover, Flashes, CornerCount, HubDown, dur, AgentLogo, providersOf } from "./ui.js";
-import { spaceTree, parseWorktrees, mainOf, hashOf } from "./spacetree.js";
+import { spaceTree, parseWorktrees, mainOf, hashOf, moved } from "./spacetree.js";
+import { groupMenu, repoMenu, checkoutMenu, addProject, newWorktree, saveOrder, useAliases, CHANGED } from "./repos.js";
 import { AgentsModel, QuestionCard, QuotaBars, StageMark, Chips, STAGES, stageColor, stageAge, hours, statusColor, UndoRow } from "./agentsui.js";
 
 /** The config's pinned spaces that are apps here, by their space name; their key comes from the shown layout's keys. */
@@ -93,6 +94,9 @@ export default class Sidebar {
     this.repos = new Map();
     this.worktrees = new Map();
     this.folders = new Map();
+    // Spaces opening or closing, or a repo action, make the git reads stale: `stale` is when that last happened.
+    this.stale = 0;
+    this.generation = "";
     this.machineList = [];
     this.refreshMachines(cx);
     cx.timer.every(15000, cx => windowHidden() || this.refreshMachines(cx));
@@ -180,16 +184,17 @@ export default class Sidebar {
   /** What a saved 2code folder is: a repository, or a group of the repositories one level down; asked again every 30 s. */
   folderOf(path, cx) {
     const known = this.folders.get(path);
-    if (known && (known.busy || Date.now() - known.at < 30_000)) return known.kind;
+    if (known && (known.busy || (Date.now() - known.at < 30_000 && known.at > this.stale))) return known.kind;
     this.folders.set(path, { kind: known?.kind, at: known?.at ?? 0, busy: true });
     cx.spawn(async (cx) => {
       let kind = known?.kind;
       try {
-        const script = 'if [ -e "$1/.git" ]; then echo repo; else for d in "$1"/*/; do [ -d "$d.git" ] && (cd "$d" && pwd -P); done; fi; true';
+        // Its real path first (git gives real paths), then "repo", or the repositories one level down.
+        const script = 'cd "$1" 2>/dev/null || exit 0; pwd -P; if [ -e .git ]; then echo repo; else for d in ./*/; do [ -d "$d.git" ] && (cd "$d" && pwd -P); done; fi; true';
         const r = await exec(await hub.tool("sh"), ["-c", hub.shellScript(script), "cockpit", path]);
         if (r.code === 0) {
-          const lines = r.stdout.split("\n").filter(Boolean);
-          kind = lines[0] === "repo" ? { kind: "repo" } : { kind: "group", children: lines };
+          const [real, ...lines] = r.stdout.split("\n").filter(Boolean);
+          kind = !real ? { kind: "missing" } : lines[0] === "repo" ? { kind: "repo", real } : { kind: "group", real, children: lines };
         }
       } catch {}
       this.folders.set(path, { kind, at: Date.now(), busy: false });
@@ -201,7 +206,7 @@ export default class Sidebar {
   /** A repository's checkouts, main and worktrees, by its git common dir: asked of git again at most every 30 s. */
   worktreesOf(common, cx) {
     const known = this.worktrees.get(common);
-    if (known && (known.busy || Date.now() - known.at < 30_000)) return known.list;
+    if (known && (known.busy || (Date.now() - known.at < 30_000 && known.at > this.stale))) return known.list;
     this.worktrees.set(common, { list: known?.list, at: known?.at ?? 0, busy: true });
     cx.spawn(async (cx) => {
       let list = known?.list;
@@ -320,6 +325,7 @@ export default class Sidebar {
       .on_mouse_up("left", (_e, cx) => {
         this.drag = null;
         this.appDrag = null;
+        this.hdrag = null;
         cx.notify();
       })
       .px(rail ? 6 : 10)
@@ -687,10 +693,22 @@ export default class Sidebar {
       const place = placeOf(s);
       return { s, i, place, repo: s.machine ? null : this.repoOf(place, cx) };
     });
+    const generation = `${sp.map((s) => s.id).join(",")}|${shared(CHANGED) ?? ""}`;
+    if (generation !== this.generation) {
+      this.generation = generation;
+      this.stale = Date.now();
+    }
     const collapsed = new Set(shared("cockpit.spaces.collapsed") ?? []);
+    const aliases = new Map();
     const saved = (Array.isArray(shared("2code.projects")) ? shared("2code.projects") : [])
       .filter((p) => p && typeof p.path === "string")
-      .map((p) => (p.machine ? p : { ...p, ...this.folderOf(p.path, cx) }));
+      .map((p) => {
+        if (p.machine) return p;
+        const found = this.folderOf(p.path, cx);
+        if (found?.real && found.real !== p.path.replace(/\/+$/, "")) aliases.set(found.real, p.path.replace(/\/+$/, ""));
+        return { ...p, ...found, path: found?.real ?? p.path };
+      });
+    useAliases(aliases);
     const commons = new Set(info.map((r) => r.repo?.common).filter(Boolean));
     for (const p of saved) {
       if (p.kind === "repo") commons.add(`${p.path}/.git`);
@@ -703,14 +721,14 @@ export default class Sidebar {
     }
     const ordered = spaceTree(info, checkouts, saved, collapsed);
     const machineNames = [...new Set([...sp.map(s => s.machine).filter(Boolean), ...machines().map(m => m.name).filter(Boolean), ...this.machineList.map(m => m.name)])].sort();
-    const row = ({ s, i, tree, depth, linked, label: checkout, shared: crowded }) => {
+    const row = ({ s, i, tree, depth, linked, label: checkout, shared: crowded, top, repoMain, branch }) => {
       const named = label({ s, tree, checkout, crowded });
       const on = s.active && (shared("cockpit.app") ?? "work") === "work";
       const fill = colors[s.id] ?? k.ring;
       const dragging = this.drag && this.drag.from === i;
       const over = this.drag && this.drag.over === i && this.drag.from !== i;
       const urgent = ["blocked", "failed", "done"].includes(agentStatus(s.status));
-      return h_flex()
+      return this.hover.track(h_flex()
         .id(`space-${s.id}`)
         .relative()
         .h(tree ? 26 : 30)
@@ -727,7 +745,8 @@ export default class Sidebar {
         .when(Boolean(dragging) && this.drag?.over !== i, (e) => e.opacity(0.5))
         .when(Boolean(over), (e) => e.child(div().absolute().left(0).right(0).h(2).bg(k.ring).when(this.drag.from < i, (l) => l.bottom(0)).when(this.drag.from > i, (l) => l.top(0))))
         .on_mouse_down("left", () => {
-          this.drag = { from: i, over: i };
+          // Inside a repository the order is the tree's, so only top-level spaces move in Herdr's list.
+          if (!tree) this.drag = { from: i, over: i };
         })
         .on_mouse_move((_e, cx) => {
           const from = this.drag && sp[this.drag.from];
@@ -757,14 +776,15 @@ export default class Sidebar {
         .child(div().flex_1())
         .when(Boolean(s.branch) && !["main", "master"].includes(s.branch) && s.branch !== named, (e) => e.child(div().max_w(96).truncate().text_size(TEXT.xs).text_color(k.dim).child(s.branch)))
         .when(urgent, (e) => e.child(div().size(7).flex_none().rounded(4).bg(statusColor(k, agentStatus(s.status)))))
-        .when(hasTerms(s), (e) => e.child(this.foldButton(k, s, folded)));
+        .when(tree && this.hover.is(`space-${s.id}`), (e) => e.child(this.menuButton(k, `space-more-${s.id}`, "Checkout actions", () => checkoutMenu({ path: top, main: repoMain, linked, branch, space: s.id }))))
+        .when(hasTerms(s), (e) => e.child(this.foldButton(k, s, folded))), `space-${s.id}`);
     };
     // Under its repository a space shows its checkout's branch, and what its agent works on when the checkout has several.
     const topics = new Map();
     for (const a of this.agents.rows) if (a.space?.id && a.title && !topics.has(a.space.id)) topics.set(a.space.id, a.title);
-    const label = ({ s, tree, checkout, crowded }) => (!tree ? s.name : (crowded && topics.get(s.id)) || checkout || s.branch || s.name);
+    const label = ({ s, tree, checkout, crowded }) => (!tree || s.named ? s.name : (crowded && topics.get(s.id)) || checkout || s.branch || s.name);
     const checkoutRow = (r) =>
-      h_flex()
+      this.hover.track(h_flex()
         .id(`space-checkout-${r.path}`)
         .h(26)
         .pl(8 + r.depth * 22)
@@ -781,17 +801,35 @@ export default class Sidebar {
           run("space.new", { folder: r.path });
           cx.notify();
         })
+        .on_mouse_down("right", () => checkoutMenu({ path: r.path, main: r.repoMain, linked: !r.main, branch: r.branch }))
         .child(Icon(r.main ? "terminal" : "git-branch", { size: 13, color: k.dim }))
-        .child(div().flex_shrink_1().min_w(0).truncate().child(r.name));
+        .child(div().flex_shrink_1().min_w(0).truncate().child(r.name))
+        .child(div().flex_1())
+        .when(this.hover.is(`checkout-${r.path}`), (e) => e.child(this.menuButton(k, `checkout-more-${r.path}`, "Checkout actions", () => checkoutMenu({ path: r.path, main: r.repoMain, linked: !r.main, branch: r.branch })))), `checkout-${r.path}`);
     const toggle = (key) => {
       const next = new Set(collapsed);
       next.has(key) ? next.delete(key) : next.add(key);
       setShared("cockpit.spaces.collapsed", [...next]);
     };
     const PALETTE = ["#22a99a", "#e3814f", "#5b8def", "#8b7cf6", "#3fae6a", "#d9649a"];
+    // A group or repository header drags among its siblings; the drop writes the order into 2code's project list.
+    // Without 2code's list the grouping is guessed, and writing an order would start a list that ungroups the rest.
+    const draggable = saved.length > 0;
+    const siblings = (key) => {
+      const r = ordered.find((x) => x.key === key);
+      return r ? ordered.filter((x) => (x.kind === "group" || x.kind === "repo") && x.parent === r.parent) : [];
+    };
+    const indexIn = (key) => siblings(key).findIndex((x) => x.key === key);
+    const drop = (from, to) => {
+      const list = siblings(from);
+      const a = indexIn(from);
+      const b = indexIn(to);
+      if (a >= 0 && b >= 0 && a !== b) saveOrder(list[a].parent, moved(list.map((x) => x.path), a, b));
+    };
     const heading = (r) =>
-      h_flex()
+      this.hover.track(h_flex()
         .id(`space-${r.kind}-${r.key}`)
+        .relative()
         .h(r.kind === "group" ? 26 : 30)
         .pl(8 + r.depth * 22)
         .pr(8)
@@ -802,19 +840,39 @@ export default class Sidebar {
         .text_size(r.kind === "group" ? TEXT.sm : TEXT.base)
         .text_color(k.mutedFg)
         .hover((st) => st.bg(k.accent).text_color(k.foreground))
-        .tooltip(`${r.path}  (click to ${r.open ? "fold" : "unfold"})`)
-        .on_click((_e, cx) => {
-          toggle(r.key);
+        .tooltip(`${r.path}  (click to ${r.open ? "fold" : "unfold"}${draggable ? ", drag to move" : ""}, right-click for more)`)
+        .when(this.hdrag?.from === r.key && this.hdrag?.over !== r.key, (e) => e.opacity(0.5))
+        .when(Boolean(this.hdrag && this.hdrag.over === r.key && this.hdrag.from !== r.key), (e) =>
+          e.child(div().absolute().left(0).right(0).h(2).bg(k.ring).when(indexIn(this.hdrag.from) < indexIn(r.key), (l) => l.bottom(0)).when(indexIn(this.hdrag.from) > indexIn(r.key), (l) => l.top(0))),
+        )
+        .on_mouse_down("left", () => {
+          this.hdrag = { from: r.key, over: r.key };
+        })
+        .on_mouse_move((_e, cx) => {
+          const d = this.hdrag;
+          if (draggable && d && d.over !== r.key && d.from !== r.key && indexIn(r.key) >= 0 && siblings(d.from).some((x) => x.key === r.key)) {
+            d.over = r.key;
+            cx.notify();
+          }
+        })
+        .on_mouse_up("left", (_e, cx) => {
+          const d = this.hdrag;
+          this.hdrag = null;
+          if (d && d.from !== r.key && d.over === r.key) drop(d.from, r.key);
+          else if (d && d.from === r.key) toggle(r.key);
           cx.notify();
         })
+        .on_mouse_down("right", () => (r.kind === "group" ? groupMenu(r) : repoMenu(r)))
         .when(r.kind === "group", (e) => e.child(h_flex().size(18).flex_none().items_center().justify_center().child(Icon("folder", { size: 14, color: k.dim }))))
         .when(r.kind === "repo", (e) =>
           e.child(h_flex().size(18).flex_none().rounded(5).bg(PALETTE[hashOf(r.key) % PALETTE.length]).items_center().justify_center().text_size(10.5).font_bold().text_color("#ffffff").child([...r.name][0]?.toUpperCase() ?? "?")),
         )
         .child(div().flex_shrink_1().min_w(0).truncate().font_medium().child(r.name))
         .child(div().flex_1())
-        .when(!r.open, (e) => e.child(div().text_size(TEXT.xs).text_color(k.dim).child(String(r.count))))
-        .child(h_flex().size(18).flex_none().items_center().justify_center().child(Icon(r.open ? "chevron-down" : "chevron-right", { size: 12, color: k.dim })));
+        .when(this.hover.is(`head-${r.key}`) && r.kind === "repo", (e) => e.child(this.menuButton(k, `head-new-${r.key}`, "New worktree", () => newWorktree(r.path).catch(() => {}), "plus")))
+        .when(this.hover.is(`head-${r.key}`), (e) => e.child(this.menuButton(k, `head-more-${r.key}`, r.kind === "group" ? "Folder actions" : "Repository actions", () => (r.kind === "group" ? groupMenu(r) : repoMenu(r)))))
+        .when(!r.open && !this.hover.is(`head-${r.key}`), (e) => e.child(div().text_size(TEXT.xs).text_color(k.dim).child(String(r.count))))
+        .child(h_flex().size(18).flex_none().items_center().justify_center().child(Icon(r.open ? "chevron-down" : "chevron-right", { size: 12, color: k.dim }))), `head-${r.key}`);
     // Each space's terminal lines fold away, one space with its chevron or all of them from the header.
     const byAddress = new Map(this.agents.rows.map((r) => [r.address, r]));
     const folded = new Set(shared("cockpit.spaces.folded") ?? []);
@@ -844,6 +902,7 @@ export default class Sidebar {
             }),
           ),
         )
+        .child(Button("space-add-project", { icon: "folder-git", variant: "ghost", size: "icon-sm", tooltip: "Add a project: a repository, or a folder of them", onClick: () => addProject().catch(() => {}) }))
         .child(Button("space-new", { icon: "plus", variant: "ghost", size: "icon-sm", tooltip: hint("New space", "space.new"), onClick: () => run("space.new") })),
     });
     const withTerms = (r) => (r.kind === "checkout" ? [checkoutRow(r)] : r.kind !== "space" ? [heading(r)] : [row(r), ...(folded.has(r.s.id) || !hasTerms(r.s) ? [] : this.termRows(k, r.s, ps, byAddress, r.depth))]);
@@ -878,6 +937,28 @@ export default class Sidebar {
       } else out.push(...mine.flatMap(withTerms));
     }
     return out;
+  }
+
+  /** A small button on a sidebar row that acts without selecting or folding the row under it. */
+  menuButton(k, id, tooltip, onClick, icon = "more") {
+    return h_flex()
+      .id(id)
+      .size(18)
+      .flex_none()
+      .items_center()
+      .justify_center()
+      .rounded(RADIUS.sm)
+      .hover((st) => st.bg(k.accent))
+      .tooltip(tooltip)
+      .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
+      .on_mouse_up("left", (_e, cx) => {
+        cx.stop_propagation();
+        this.hdrag = null;
+        onClick();
+        cx.notify();
+      })
+      .on_click((_e, cx) => cx.stop_propagation())
+      .child(Icon(icon, { size: 12, color: k.dim }));
   }
 
   /** A space row's chevron: folds its terminal lines away or back, without selecting the space. */

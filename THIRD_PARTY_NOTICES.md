@@ -304,3 +304,16 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
+
+## No licence stated: 2code
+
+### 2code
+
+- Source: https://github.com/AkaraChen/2code, `mods/2code/parts/openIn.js` and `mods/2code/lib/config.js`
+- In cockpit: `app/mods/cockpit/repos.js`, the table of editors and terminals "Open in…" offers with how each opens a
+  folder, and the reading of a project's `2code.json` with the runner that runs its scripts line by line.
+- Modified by cockpit: rewritten on cockpit's menus and its one-time menu keys, and its scripts asked about before they
+  first run.
+
+The 2code repository states no licence. Its NOTICE covers only the files it derives from Herdr's mods (Apache 2.0),
+which cockpit does not take.

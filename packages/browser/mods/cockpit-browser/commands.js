@@ -18,6 +18,7 @@ import { openMenu } from "./ui.js";
 import { undoToast } from "./agentsui.js";
 import { projectPanels } from "./projects.js";
 import { MOD } from "./mod.js";
+import { repoCommand } from "./repos.js";
 
 /** The view that runs the window's commands in each layout: always shown there, and only once. */
 export const RUNNER = { cockpit: "status", "cockpit-chat": "chat-top" };
@@ -573,6 +574,8 @@ const WINDOW = {
   kit: () => openOverlay({ mod: MOD, props: { app: "kit" }, kind: "window", key: "cockpit-kit", width: 0.85, height: 0.9 }),
   "kit:": (tab) => openOverlay({ mod: MOD, props: { app: "kit", tab }, kind: "window", key: "cockpit-kit", width: 0.85, height: 0.9 }),
   "code:open:": (path) => openCode(path),
+  // A sidebar repository, checkout or file menu's item (repos.js); it acts only with the key its menu minted.
+  "repo:": (arg, cx, ctx) => repoCommand(arg, cx, ctx),
 };
 
 /** What only one layout has: Home and the lone agent in Cockpit, the sidebar and the new menu in Cockpit Chat. */

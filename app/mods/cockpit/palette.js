@@ -10,6 +10,7 @@ import { keyed, testKeys } from "./person.js";
 import { statusColor } from "./agentsui.js";
 import { tokens, alpha, TEXT, RADIUS, Icon, Kbd, Spinner, Button, AgentLogo, iconOf, keysIn } from "./ui.js";
 import { openInEditor, editorLabel } from "./editor.js";
+import { installedApps, openIn } from "./repos.js";
 import { goToAgent, agentStatus } from "./fleet.js";
 import { screens, layoutName } from "./screens.js";
 import { keyCaps, keyText, keyFor, NAMED, CATALOGUE, available, paletteAction, titleOf, sheet, runAction, lent, ANSWERED } from "./commands.js";
@@ -177,6 +178,7 @@ export default class Palette {
     this.loaded = true;
     cx.spawn(async (cx) => {
       this.editor = await editorLabel();
+      this.apps = await installedApps().catch(() => []);
       cx.notify();
     });
     cx.spawn(async (cx) => {
@@ -290,6 +292,10 @@ export default class Palette {
     if (this.place) {
       const p = this.place;
       add({ id: "editor", group: this.over ? "Session" : "Here", icon: "code", title: `Open ${p.name} in ${this.editor}`, words: `editor vscode code cursor ${p.folder}`, act: () => this.editorOpen() });
+      // The other editors and terminals found here, each its own row: they open local folders only.
+      for (const app of p.machine ? [] : (this.apps ?? []).filter((a) => a.name !== this.editor)) {
+        add({ id: `open-in-${app.id}`, group: this.over ? "Session" : "Here", icon: "external", title: `Open ${p.name} in ${app.name}`, words: `open in ${app.id} ${app.name} ${p.folder}`, act: () => openIn(app, p.folder) });
+      }
     }
     // The shown layout's screens, then its commands: only what does something here, each with the key it has here.
     const layout = layoutName();

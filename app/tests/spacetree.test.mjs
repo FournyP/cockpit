@@ -33,6 +33,7 @@ test("git's worktree list gives each checkout and its branch, the main one first
     { path: `${ROOT}/api-trees/detached`, branch: null, main: false },
   ]);
   assert.deepEqual(parseWorktrees(`worktree ${ROOT}/api.git\nbare`), []);
+  assert.deepEqual(parseWorktrees(`worktree ${ROOT}/api.git\nbare\n\nworktree ${ROOT}/api-trees/one\nHEAD 1\nbranch refs/heads/one`), [{ path: `${ROOT}/api-trees/one`, branch: "one", main: false }], "a bare repository's first worktree is no main checkout");
 });
 
 test("a repository lists every checkout git knows, its spaces under theirs and the others on their own", () => {
@@ -138,4 +139,18 @@ test("a remote machine's spaces stay flat and keep their machine", () => {
   assert.deepEqual(shape(rows), ["space:api", "repo:web", "  space:main", "  space:one"]);
   assert.equal(rows[0].machine, "build-box");
   assert.equal(rows[1].machine, null);
+});
+
+test("a bare repository lists only its worktrees, with no main checkout to open", () => {
+  reset();
+  const repo = { common: `${ROOT}/api.git`, top: `${ROOT}/api-trees/one`, linked: true };
+  const rows = spaceTree([space("one", `${ROOT}/api-trees/one`, repo, { branch: "one" })], new Map(), NONE);
+  assert.deepEqual(shape(rows), ["repo:api", "  space:one"]);
+});
+
+test("each group and repository header names the group it sits in, for dragging among its siblings", () => {
+  reset();
+  const info = [space("api", `${ROOT}/api`, main(`${ROOT}/api`)), space("dotfiles", "/home/maya/dotfiles", main("/home/maya/dotfiles"))];
+  const rows = spaceTree(info, new Map(), [{ path: ROOT }, { path: "/home/maya/dotfiles", kind: "repo" }]).filter((r) => r.kind !== "space");
+  assert.deepEqual(rows.map((r) => [r.kind, r.path, r.parent]), [["group", ROOT, null], ["repo", `${ROOT}/api`, ROOT], ["repo", "/home/maya/dotfiles", null]]);
 });

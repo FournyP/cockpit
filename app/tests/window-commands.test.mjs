@@ -670,6 +670,7 @@ const SHAPES = {
   resume: ["resume", "allowed"], "link:": ["link:https://acme.example/x", "nav"], "target:": [`target:act:merge:${PR}`, "nav"],
   update: ["update", "nav"], settings: ["settings", "nav"], "settings:": ["settings:health", "nav"], diagnostics: ["diagnostics", "nav"], usage: ["usage", "nav"], start: ["start", "nav"],
   kit: ["kit", "nav"], "kit:": ["kit:charts", "nav"], "code:open:": ["code:open:/Users/me/code/api/README.md", "nav"],
+  "repo:": [`repo:space:${encodeURIComponent(JSON.stringify({ path: "/Users/me/code/api" }))}`, "act"],
   home: ["home", "nav"], "agent-view": ["agent-view", "nav"], sidebar: ["sidebar", "nav"], new: ["new", "nav"],
   terminal: ["terminal", "nav"], session: ["session", "act"], dismiss: ["dismiss", "act"], "dismiss:": ["dismiss:back", "act"],
   // The palette's catalogue and keys.json, as written there.

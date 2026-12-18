@@ -1,13 +1,14 @@
 // A pane's header in the cockpit layout (`pane.header.content` = {mod: "cockpit", props: {app: "pane"}}): the program's
 // icon, the name given to the pane else its program or title, the folder and branch, the agent's status; on hover, Open
-// in editor, Fork (an agent's session), Rename and Herdr's split, zoom and close. Herdr gives each copy `props().pane`
-// and `props().terminal`.
+// in… (an installed editor or terminal, else the config's editor), Fork (an agent's session), Rename and Herdr's split,
+// zoom and close. Herdr gives each copy `props().pane` and `props().terminal`.
 
 import { div, svg, image } from "gpui-kit";
 import { h_flex } from "gpui-base";
 import { panes, props, run, spaces, home, notify } from "herdr";
 import { tokens, alpha, Button, Spinner, RADIUS, TEXT } from "./ui.js";
 import { openInEditor, editorLabel } from "./editor.js";
+import { openInMenu, installedApps } from "./repos.js";
 import * as hub from "./hub.js";
 import { agentStatus } from "./fleet.js";
 
@@ -30,14 +31,20 @@ export default class PaneHeader {
     this.hovered = false;
     this.editor = "editor";
     editorLabel().then((l) => (this.editor = l)).catch(() => {});
+    this.apps = [];
+    installedApps().then((a) => (this.apps = a)).catch(() => {});
   }
 
   me() {
     return panes().find((p) => p.pane === props()?.pane);
   }
 
+  machineOf(p) {
+    return spaces().find((s) => s.tabs?.some((t) => t.id === p.tab))?.machine ?? null;
+  }
+
   async openEditor(p) {
-    const machine = spaces().find((s) => s.tabs?.some((t) => t.id === p.tab))?.machine ?? null;
+    const machine = this.machineOf(p);
     const failed = await openInEditor(p.cwd, machine).catch((e) => e?.message ?? String(e));
     if (failed) notify({ title: `Could not open ${this.editor}`, body: failed, level: "error" });
   }
@@ -68,7 +75,8 @@ export default class PaneHeader {
     const st = this.status(k, p.status);
     const act = (id, icon, tooltip, onClick) => Button(`ph-${id}-${pane}`, { icon, size: "icon-sm", variant: "ghost", tooltip, onClick: (e, cx) => { cx.stop_propagation(); onClick(); } });
     const actions = [
-      p.cwd && act("ed", "code", `Open in ${this.editor}`, () => this.openEditor(p)),
+      // A local folder opens in any installed app; a remote one, or none found, in the config's editor only.
+      p.cwd && (!this.machineOf(p) && this.apps.length ? act("oi", "code", "Open in…", () => openInMenu(p.cwd)) : act("ed", "code", `Open in ${this.editor}`, () => this.openEditor(p))),
       p.terminal && isAgent(p) && act("fk", "git-fork", "Fork this session to a new tab", () => this.fork(p)),
       // A Herdr that names panes says so with `name` (null until someone does).
       p.name !== undefined && act("rn", "pencil", "Rename", () => run("pane.rename", { pane })),
