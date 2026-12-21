@@ -893,6 +893,8 @@ fn terminal_row(a: &Agent, s: &Snap, st: &State, cx: &Context) -> Value {
         .or_else(|| f["repo"].as_str().map(str::to_string))
         .or_else(|| mock["repo"].as_str().map(str::to_string))
         .unwrap_or_default();
+    // Whether the terminal's own folder is that repo, rather than one the session's tools reached from elsewhere.
+    let repo_here = git.as_ref().is_some_and(|g| !g.repo.is_empty()) || (f["repo"].as_str().is_none() && mock["repo"].is_string());
     let changes = match (&git, &mock["changes"]) {
         (Some(g), _) => json!({"files": g.files, "add": g.add, "del": g.del, "ahead": g.ahead, "behind": g.behind}),
         (None, m) if m.is_object() => m.clone(),
@@ -954,7 +956,7 @@ fn terminal_row(a: &Agent, s: &Snap, st: &State, cx: &Context) -> Value {
         "since": entry.since, "waiting_since": if l.status == "blocked" { json!(entry.since) } else { Value::Null },
         "question": question, "waits": waits, "said": a.said, "background": l.background,
         "identity": if blocked { a.question.as_ref().map_or(json!("terminal"), |q| json!(q.identity())) } else { Value::Null }, "recap": recap, "stage": stage,
-        "repo": repo, "branch": branch, "cwd": l.cwd, "ticket": ticket, "pr": pr, "ci": ci, "changes": changes,
+        "repo": repo, "repo_here": repo_here, "branch": branch, "cwd": l.cwd, "ticket": ticket, "pr": pr, "ci": ci, "changes": changes,
         // What the session cost so far as cockpit estimates it everywhere, never the figure the agent reports.
         "context": f["context"].as_f64().or(l.context),
         "cost": session.as_deref().and_then(cockpit_core::usage::session_estimate).or(mock["cost"].as_f64()),

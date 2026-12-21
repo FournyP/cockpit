@@ -1,5 +1,5 @@
 //! Tabs and spaces named after their work: a tab takes the name the agents view gives its agent (`cockpit_core::names`:
-//! the session's own title, else its first prompt in a few words), a space its agents' shared ticket, else its repo.
+//! the session's own title, else its first prompt in a few words), a space its agents' shared ticket, else the repo its terminals sit in.
 //! Only a label that is a placeholder or the one given here last ever changes, so a name the person typed, or another
 //! tool gave, stays; `names: false` in the config turns it off.
 
@@ -115,6 +115,10 @@ fn space_name(members: &[&Value], inbox: &Value) -> Option<String> {
         let short: String = names::clean(&title.unwrap_or_default()).split_whitespace().take(3).collect::<Vec<_>>().join(" ");
         return Some(names::cap(&if short.is_empty() { ticket } else { format!("{ticket} · {short}") }, 48));
     }
+    // A repo the session only reached from a folder outside it (`repo_here: false`) never names the space.
+    if members.iter().any(|m| m["repo_here"] == false) {
+        return None;
+    }
     one("repo").map(|r| names::cap(&names::clean(&r), 48)).filter(|r| !r.is_empty())
 }
 
@@ -164,6 +168,10 @@ mod tests {
         assert_eq!(space_name(&[&blank, &blank], &Value::Null), None, "no empty name");
         let hostile = json!({"ticket": {"key": "ENG-7\u{202e}", "title": "Store\u{200b} and\u{1b}[2J enforce quotas"}, "repo": "api"});
         assert_eq!(space_name(&[&hostile, &hostile], &Value::Null).as_deref(), Some("ENG-7 · Store and enforce"), "the tracker's words, cleaned");
+        let visited = json!({"ticket": null, "repo": "notes", "repo_here": false});
+        assert_eq!(space_name(&[&visited], &Value::Null), None, "a repo reached from a folder outside it");
+        let here = json!({"ticket": null, "repo": "api", "repo_here": true});
+        assert_eq!(space_name(&[&here, &c], &Value::Null).as_deref(), Some("api"));
         let long = json!({"ticket": null, "repo": "a".repeat(200)});
         assert_eq!(space_name(&[&long, &long], &Value::Null).map(|n| n.chars().count()), Some(48));
     }
