@@ -131,7 +131,7 @@ export function spaceTree(info, checkouts = new Map(), saved = [], collapsed = n
       const open = !collapsed.has(key);
       out.push({ kind: "group", key, depth: 0, parent: null, machine: null, name: g.name || folderName(g.path), path: g.path, open, count: g.members.length });
       if (!open) continue;
-      for (const r of info.filter((x) => !x.repo && !x.s.machine && x.place === g.path)) space(r, 1, false);
+      for (const r of info.filter((x) => !x.repo && !x.s.machine && x.place === g.path)) space(r, 1, false, { onFolder: true });
       const rank = (m) => {
         const at = g.order.indexOf(m.main);
         return at >= 0 ? at : g.order.length + (Number.isFinite(m.at) ? m.at : 1e6);

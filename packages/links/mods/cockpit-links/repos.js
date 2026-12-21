@@ -163,9 +163,10 @@ const item = (label, icon, verb, args, extra = {}) => ({ label, icon, command: `
 const isSaved = (path) => saved().some((p) => same(p, path));
 const revealLabel = () => ({ macos: "Reveal in Finder", windows: "Show in Explorer" })[win()?.platform] ?? "Open its folder";
 
-/** A group's menu: add a project, open the folder elsewhere, take the group off the list. */
+/** A group's menu: a terminal in the folder, add a project, open the folder elsewhere, take the group off the list. */
 export function groupMenu(row) {
   openMenu([
+    item("New terminal", "terminal", "folder-terminal", { path: row.path }),
     item("Add a project…", "folder-git", "add", {}),
     "separator",
     item("Open in…", "external", "apps", { path: row.path }),
@@ -313,6 +314,11 @@ export async function newWorktree(main, args = {}) {
   openOverlay({ mod: "worktree", kind: "dialog", width: 460, height: 280, props: { folder: main, action: "new", ...setup } });
 }
 
+/** A new space with a shell in a folder of repositories, which runs no 2code.json: the folder is no project. */
+export function folderTerminal(path) {
+  run("space.new", { folder: path });
+}
+
 /** `repo:<verb>:<args>` from a menu item: acts only with the key its menu minted, else does nothing. */
 export function repoCommand(arg, cx, ctx) {
   if (!ctx.person) return;
@@ -346,6 +352,7 @@ const ACTIONS = {
   add: () => addProject(),
   remove: ({ path }) => setShared(PROJECTS, withoutProject(saved(), path)),
   space: ({ path }) => run("space.new", { folder: path }),
+  "folder-terminal": ({ path }) => folderTerminal(path),
   copy: ({ text }, cx) => cx.write_to_clipboard(text),
   reveal: ({ path }) => reveal(path),
   default: ({ path }) => openDefault(path),

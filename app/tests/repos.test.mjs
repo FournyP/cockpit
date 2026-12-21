@@ -79,6 +79,24 @@ test("a repo command acts only with the key its menu minted", async () => {
   assert.deepEqual(plain(runs), [["space.new", { folder: `${ROOT}/api` }]]);
 });
 
+test("a folder's menu opens a terminal in the folder first, with no 2code.json read there", async () => {
+  const runs = [];
+  const menus = [];
+  const read = [];
+  const r = await load({
+    herdr: { run: (name, args) => runs.push([name, args]), shared: () => [], readTextFile: async (path) => (read.push(path), null) },
+    "./ui.js": { openMenu: (items) => menus.push(items.filter(Boolean)) },
+  });
+  r.groupMenu({ path: ROOT });
+  const first = menus[0][0];
+  assert.equal(first.label, "New terminal");
+  const { cx, settled } = context();
+  r.repoCommand(first.command.slice("repo:".length), cx, { person: true });
+  await settled();
+  assert.deepEqual(plain(runs), [["space.new", { folder: ROOT }]]);
+  assert.deepEqual(read, []);
+});
+
 test("Open in… opens the app by its bundle on macOS, with its own arguments only where it needs them", async () => {
   const calls = [];
   const r = await load({ herdr: { window: () => ({ platform: "macos" }), exec: async (...a) => (calls.push(a), { code: 0, stdout: "" }) } });

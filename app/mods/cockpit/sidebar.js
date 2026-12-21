@@ -18,7 +18,7 @@ import { SettingsLink } from "./doctor.js";
 import { openUsage, forAccount, rowInFront } from "./usage.js";
 import { tokens, alpha, TEXT, RADIUS, Icon, Kbd, Button, SectionHeader, StageHeading, HoverCard, Hover, Flashes, CornerCount, HubDown, dur, AgentLogo, providersOf } from "./ui.js";
 import { spaceTree, parseWorktrees, mainOf, hashOf, moved } from "./spacetree.js";
-import { groupMenu, repoMenu, checkoutMenu, addProject, newWorktree, saveOrder, useAliases, CHANGED } from "./repos.js";
+import { groupMenu, repoMenu, checkoutMenu, addProject, newWorktree, folderTerminal, saveOrder, useAliases, CHANGED } from "./repos.js";
 import { AgentsModel, QuestionCard, QuotaBars, StageMark, Chips, STAGES, stageColor, stageAge, hours, statusColor, UndoRow } from "./agentsui.js";
 
 /** The config's pinned spaces that are apps here, by their space name; their key comes from the shown layout's keys. */
@@ -721,8 +721,8 @@ export default class Sidebar {
     }
     const ordered = spaceTree(info, checkouts, saved, collapsed);
     const machineNames = [...new Set([...sp.map(s => s.machine).filter(Boolean), ...machines().map(m => m.name).filter(Boolean), ...this.machineList.map(m => m.name)])].sort();
-    const row = ({ s, i, tree, depth, linked, label: checkout, shared: crowded, top, repoMain, branch }) => {
-      const named = label({ s, tree, checkout, crowded });
+    const row = ({ s, i, tree, depth, linked, label: checkout, shared: crowded, top, repoMain, branch, shell }) => {
+      const named = shell && !s.named ? shell : label({ s, tree, checkout, crowded });
       const on = s.active && (shared("cockpit.app") ?? "work") === "work";
       const fill = colors[s.id] ?? k.ring;
       const dragging = this.drag && this.drag.from === i;
@@ -731,7 +731,7 @@ export default class Sidebar {
       return this.hover.track(h_flex()
         .id(`space-${s.id}`)
         .relative()
-        .h(tree ? 26 : 30)
+        .h(tree || shell ? 26 : 30)
         .pl(8 + depth * 22)
         .pr(8)
         .gap(8)
@@ -744,7 +744,8 @@ export default class Sidebar {
         .when(!on, (e) => e.hover((st) => st.bg(k.accent).text_color(k.foreground)))
         .when(Boolean(dragging) && this.drag?.over !== i, (e) => e.opacity(0.5))
         .when(Boolean(over), (e) => e.child(div().absolute().left(0).right(0).h(2).bg(k.ring).when(this.drag.from < i, (l) => l.bottom(0)).when(this.drag.from > i, (l) => l.top(0))))
-        .on_mouse_down("left", () => {
+        .on_mouse_down("left", (e) => {
+          this.freshPress(e);
           // Inside a repository the order is the tree's, so only top-level spaces move in Herdr's list.
           if (!tree) this.drag = { from: i, over: i };
         })
@@ -758,6 +759,7 @@ export default class Sidebar {
         .on_mouse_up("left", (e, cx) => {
           const d = this.drag;
           this.drag = null;
+          if (this.buttonPressed()) return cx.notify();
           if (d && d.over === i && d.from !== i) run("space.move", { id: sp[d.from].id, index: i + 1 });
           else if (e.click_count > 1) run("space.rename", { id: s.id });
           else {
@@ -768,8 +770,9 @@ export default class Sidebar {
         })
         .on_mouse_down("right", () => openOverlay({ mod: "menu", kind: "popup", width: 200, height: 260, props: { tab: "space", target: { id: s.id } } }))
         .tooltip(s.branch ? `${s.name} · ${s.branch}  (double-click to rename, drag to move)` : `${s.name}  (double-click to rename, drag to move)`)
-        .when(tree, (e) => e.child(Icon(linked ? "git-branch" : "terminal", { size: 13, color: k.dim })))
-        .when(!tree, (e) =>
+        .when(Boolean(shell), (e) => e.child(h_flex().size(18).flex_none().items_center().justify_center().child(Icon("terminal", { size: 13, color: k.dim }))))
+        .when(tree, (e) => e.child(Icon("git-branch", { size: 13, color: k.dim })))
+        .when(!tree && !shell, (e) =>
           e.child(h_flex().size(18).flex_none().rounded(5).bg(fill).items_center().justify_center().text_size(10.5).font_bold().text_color("#ffffff").child([...s.name][0]?.toUpperCase() ?? "?")),
         )
         .child(div().flex_shrink_1().min_w(0).truncate().font_medium().child(named))
@@ -777,7 +780,7 @@ export default class Sidebar {
         .when(Boolean(s.branch) && !["main", "master"].includes(s.branch) && s.branch !== named, (e) => e.child(div().max_w(96).truncate().text_size(TEXT.xs).text_color(k.dim).child(s.branch)))
         .when(urgent, (e) => e.child(div().size(7).flex_none().rounded(4).bg(statusColor(k, agentStatus(s.status)))))
         .when(tree && this.hover.is(`space-${s.id}`), (e) => e.child(this.menuButton(k, `space-more-${s.id}`, "Checkout actions", () => checkoutMenu({ path: top, main: repoMain, linked, branch, space: s.id }))))
-        .when(hasTerms(s), (e) => e.child(this.foldButton(k, s, folded))), `space-${s.id}`);
+        .when(hasTerms(s) && !shell, (e) => e.child(this.foldButton(k, s, folded))), `space-${s.id}`);
     };
     // Under its repository a space shows its checkout's branch, and what its agent works on when the checkout has several.
     const topics = new Map();
@@ -797,12 +800,14 @@ export default class Sidebar {
         .text_color(k.dim)
         .hover((st) => st.bg(k.accent).text_color(k.mutedFg))
         .tooltip(`${r.path}  (no space here: click to open one)`)
+        .on_mouse_down("left", (e) => this.freshPress(e))
         .on_click((_e, cx) => {
+          if (this.buttonPressed()) return;
           run("space.new", { folder: r.path });
           cx.notify();
         })
         .on_mouse_down("right", () => checkoutMenu({ path: r.path, main: r.repoMain, linked: !r.main, branch: r.branch }))
-        .child(Icon(r.main ? "terminal" : "git-branch", { size: 13, color: k.dim }))
+        .child(Icon("git-branch", { size: 13, color: k.dim }))
         .child(div().flex_shrink_1().min_w(0).truncate().child(r.name))
         .child(div().flex_1())
         .when(this.hover.is(`checkout-${r.path}`), (e) => e.child(this.menuButton(k, `checkout-more-${r.path}`, "Checkout actions", () => checkoutMenu({ path: r.path, main: r.repoMain, linked: !r.main, branch: r.branch })))), `checkout-${r.path}`);
@@ -845,7 +850,8 @@ export default class Sidebar {
         .when(Boolean(this.hdrag && this.hdrag.over === r.key && this.hdrag.from !== r.key), (e) =>
           e.child(div().absolute().left(0).right(0).h(2).bg(k.ring).when(indexIn(this.hdrag.from) < indexIn(r.key), (l) => l.bottom(0)).when(indexIn(this.hdrag.from) > indexIn(r.key), (l) => l.top(0))),
         )
-        .on_mouse_down("left", () => {
+        .on_mouse_down("left", (e) => {
+          this.freshPress(e);
           this.hdrag = { from: r.key, over: r.key };
         })
         .on_mouse_move((_e, cx) => {
@@ -858,6 +864,7 @@ export default class Sidebar {
         .on_mouse_up("left", (_e, cx) => {
           const d = this.hdrag;
           this.hdrag = null;
+          if (this.buttonPressed()) return cx.notify();
           if (d && d.from !== r.key && d.over === r.key) drop(d.from, r.key);
           else if (d && d.from === r.key) toggle(r.key);
           cx.notify();
@@ -869,6 +876,7 @@ export default class Sidebar {
         )
         .child(div().flex_shrink_1().min_w(0).truncate().font_medium().child(r.name))
         .child(div().flex_1())
+        .when(this.hover.is(`head-${r.key}`) && r.kind === "group", (e) => e.child(this.menuButton(k, `head-terminal-${r.key}`, "New terminal in this folder", () => folderTerminal(r.path), "terminal")))
         .when(this.hover.is(`head-${r.key}`) && r.kind === "repo", (e) => e.child(this.menuButton(k, `head-new-${r.key}`, "New worktree", () => newWorktree(r.path).catch(() => {}), "plus")))
         .when(this.hover.is(`head-${r.key}`), (e) => e.child(this.menuButton(k, `head-more-${r.key}`, r.kind === "group" ? "Folder actions" : "Repository actions", () => (r.kind === "group" ? groupMenu(r) : repoMenu(r)))))
         .when(!r.open && !this.hover.is(`head-${r.key}`), (e) => e.child(div().text_size(TEXT.xs).text_color(k.dim).child(String(r.count))))
@@ -905,7 +913,21 @@ export default class Sidebar {
         .child(Button("space-add-project", { icon: "folder-git", variant: "ghost", size: "icon-sm", tooltip: "Add a project: a repository, or a folder of them", onClick: () => addProject().catch(() => {}) }))
         .child(Button("space-new", { icon: "plus", variant: "ghost", size: "icon-sm", tooltip: hint("New space", "space.new"), onClick: () => run("space.new") })),
     });
-    const withTerms = (r) => (r.kind === "checkout" ? [checkoutRow(r)] : r.kind !== "space" ? [heading(r)] : [row(r), ...(folded.has(r.s.id) || !hasTerms(r.s) ? [] : this.termRows(k, r.s, ps, byAddress, r.depth))]);
+    // A space on a group's folder that runs one plain shell is that shell: one row with its program, as `zsh`.
+    const shellOf = (r) => {
+      if (!r.onFolder) return null;
+      const tabs = new Set((r.s.tabs ?? []).map((t) => t.id));
+      const terms = ps.filter((p) => tabs.has(p.tab) && p.terminal);
+      const p = terms.length === 1 && !byAddress.has(terms[0].terminal) && !terms[0].program?.agent ? terms[0] : null;
+      return p ? p.program?.name || "Terminal" : null;
+    };
+    const withTerms = (r) => {
+      if (r.kind === "checkout") return [checkoutRow(r)];
+      if (r.kind !== "space") return [heading(r)];
+      const shell = shellOf(r);
+      if (shell) return [row({ ...r, shell })];
+      return [row(r), ...(folded.has(r.s.id) || !hasTerms(r.s) ? [] : this.termRows(k, r.s, ps, byAddress, r.depth))];
+    };
     if (!machineNames.length) return [head, ...ordered.flatMap(withTerms)];
     const out = [head];
     for (const m of [null, ...machineNames]) {
@@ -939,7 +961,10 @@ export default class Sidebar {
     return out;
   }
 
-  /** A small button on a sidebar row that acts without selecting or folding the row under it. */
+  /**
+   * A small button on a sidebar row that acts without selecting or folding the row under it. It acts on the press, as
+   * a right-click menu does, and the row ignores the release that follows (`buttonPressed`).
+   */
   menuButton(k, id, tooltip, onClick, icon = "more") {
     return h_flex()
       .id(id)
@@ -950,15 +975,30 @@ export default class Sidebar {
       .rounded(RADIUS.sm)
       .hover((st) => st.bg(k.accent))
       .tooltip(tooltip)
-      .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
-      .on_mouse_up("left", (_e, cx) => {
+      .on_mouse_down("left", (e, cx) => {
         cx.stop_propagation();
+        this.pressedAt = e.position;
+        this.drag = null;
         this.hdrag = null;
         onClick();
         cx.notify();
       })
+      .on_mouse_up("left", (_e, cx) => cx.stop_propagation())
       .on_click((_e, cx) => cx.stop_propagation())
       .child(Icon(icon, { size: 12, color: k.dim }));
+  }
+
+  /** A press on a row: forgets a row button's press unless it is the same one reaching the row too. */
+  freshPress(e) {
+    const at = this.pressedAt;
+    if (!at || at.x !== e.position?.x || at.y !== e.position?.y) this.pressedAt = null;
+  }
+
+  /** Whether the release in hand ends a press on a row button, which the row then leaves alone; it reads it once. */
+  buttonPressed() {
+    const was = Boolean(this.pressedAt);
+    this.pressedAt = null;
+    return was;
   }
 
   /** A space row's chevron: folds its terminal lines away or back, without selecting the space. */
