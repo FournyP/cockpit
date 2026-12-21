@@ -112,7 +112,9 @@ test("with no saved list, a folder holding two repositories or more groups them 
 test("a space on the group's folder itself opens the group", () => {
   reset();
   const info = [space("api", `${ROOT}/api`, main(`${ROOT}/api`), { branch: "main" }), space("acme", ROOT, null)];
-  assert.deepEqual(shape(spaceTree(info, new Map(), [{ path: ROOT }])), ["group:acme", "  space:acme", "  repo:api", "    space:main"]);
+  const rows = spaceTree(info, new Map(), [{ path: ROOT }]);
+  assert.deepEqual(shape(rows), ["group:acme", "  space:acme", "  repo:api", "    space:main"]);
+  assert.deepEqual(rows.filter((r) => r.kind === "space").map((r) => Boolean(r.onFolder)), [true, false], "only the space on the folder itself is marked");
 });
 test("a collapsed repository or group hides what it holds and counts it", () => {
   reset();
