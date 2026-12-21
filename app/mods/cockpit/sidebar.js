@@ -721,8 +721,8 @@ export default class Sidebar {
     }
     const ordered = spaceTree(info, checkouts, saved, collapsed);
     const machineNames = [...new Set([...sp.map(s => s.machine).filter(Boolean), ...machines().map(m => m.name).filter(Boolean), ...this.machineList.map(m => m.name)])].sort();
-    const row = ({ s, i, tree, depth, linked, label: checkout, shared: crowded, top, repoMain, branch, shell }) => {
-      const named = shell && !s.named ? shell : label({ s, tree, checkout, crowded });
+    const row = ({ s, i, tree, depth, linked, label: checkout, shared: crowded, top, repoMain, branch }) => {
+      const named = label({ s, tree, checkout, crowded });
       const on = s.active && (shared("cockpit.app") ?? "work") === "work";
       const fill = colors[s.id] ?? k.ring;
       const dragging = this.drag && this.drag.from === i;
@@ -731,7 +731,7 @@ export default class Sidebar {
       return this.hover.track(h_flex()
         .id(`space-${s.id}`)
         .relative()
-        .h(tree || shell ? 26 : 30)
+        .h(tree ? 26 : 30)
         .pl(8 + depth * 22)
         .pr(8)
         .gap(8)
@@ -770,9 +770,8 @@ export default class Sidebar {
         })
         .on_mouse_down("right", () => openOverlay({ mod: "menu", kind: "popup", width: 200, height: 260, props: { tab: "space", target: { id: s.id } } }))
         .tooltip(s.branch ? `${s.name} · ${s.branch}  (double-click to rename, drag to move)` : `${s.name}  (double-click to rename, drag to move)`)
-        .when(Boolean(shell), (e) => e.child(h_flex().size(18).flex_none().items_center().justify_center().child(Icon("terminal", { size: 13, color: k.dim }))))
         .when(tree, (e) => e.child(Icon("git-branch", { size: 13, color: k.dim })))
-        .when(!tree && !shell, (e) =>
+        .when(!tree, (e) =>
           e.child(h_flex().size(18).flex_none().rounded(5).bg(fill).items_center().justify_center().text_size(10.5).font_bold().text_color("#ffffff").child([...s.name][0]?.toUpperCase() ?? "?")),
         )
         .child(div().flex_shrink_1().min_w(0).truncate().font_medium().child(named))
@@ -780,7 +779,7 @@ export default class Sidebar {
         .when(Boolean(s.branch) && !["main", "master"].includes(s.branch) && s.branch !== named, (e) => e.child(div().max_w(96).truncate().text_size(TEXT.xs).text_color(k.dim).child(s.branch)))
         .when(urgent, (e) => e.child(div().size(7).flex_none().rounded(4).bg(statusColor(k, agentStatus(s.status)))))
         .when(tree && this.hover.is(`space-${s.id}`), (e) => e.child(this.menuButton(k, `space-more-${s.id}`, "Checkout actions", () => checkoutMenu({ path: top, main: repoMain, linked, branch, space: s.id }))))
-        .when(hasTerms(s) && !shell, (e) => e.child(this.foldButton(k, s, folded))), `space-${s.id}`);
+        .when(hasTerms(s), (e) => e.child(this.foldButton(k, s, folded))), `space-${s.id}`);
     };
     // Under its repository a space shows its checkout's branch, and what its agent works on when the checkout has several.
     const topics = new Map();
@@ -894,7 +893,8 @@ export default class Sidebar {
       if (id !== undefined) lines.set(id, (lines.get(id) ?? 0) + 1);
     }
     const hasTerms = (s) => lines.has(s.id);
-    const withLines = ordered.filter((r) => r.s && hasTerms(r.s));
+    const standalone = (r) => r.onFolder && !r.s.named && hasTerms(r.s);
+    const withLines = ordered.filter((r) => r.s && hasTerms(r.s) && !standalone(r));
     const allFolded = withLines.length > 0 && withLines.every((r) => folded.has(r.s.id));
     const head = SectionHeader("Spaces", {
       action: h_flex()
@@ -913,19 +913,12 @@ export default class Sidebar {
         .child(Button("space-add-project", { icon: "folder-git", variant: "ghost", size: "icon-sm", tooltip: "Add a project: a repository, or a folder of them", onClick: () => addProject().catch(() => {}) }))
         .child(Button("space-new", { icon: "plus", variant: "ghost", size: "icon-sm", tooltip: hint("New space", "space.new"), onClick: () => run("space.new") })),
     });
-    // A space on a group's folder that runs one plain shell is that shell: one row with its program, as `zsh`.
-    const shellOf = (r) => {
-      if (!r.onFolder) return null;
-      const tabs = new Set((r.s.tabs ?? []).map((t) => t.id));
-      const terms = ps.filter((p) => tabs.has(p.tab) && p.terminal);
-      const p = terms.length === 1 && !byAddress.has(terms[0].terminal) && !terms[0].program?.agent ? terms[0] : null;
-      return p ? p.program?.name || "Terminal" : null;
-    };
+    // A space on a group's folder, unnamed, is what runs in it: its terminal lines (a shell, an agent) stand in for
+    // its row, which would only repeat the folder's name.
     const withTerms = (r) => {
       if (r.kind === "checkout") return [checkoutRow(r)];
       if (r.kind !== "space") return [heading(r)];
-      const shell = shellOf(r);
-      if (shell) return [row({ ...r, shell })];
+      if (standalone(r)) return this.termRows(k, r.s, ps, byAddress, r.depth, { standalone: true });
       return [row(r), ...(folded.has(r.s.id) || !hasTerms(r.s) ? [] : this.termRows(k, r.s, ps, byAddress, r.depth))];
     };
     if (!machineNames.length) return [head, ...ordered.flatMap(withTerms)];
@@ -1029,7 +1022,7 @@ export default class Sidebar {
 
   /** The terminals running in a space, one line each with its agent or program and its state, waiting ones first;
    * four lines at most, the last one then counting the rest. */
-  termRows(k, s, ps, byAddress, depth) {
+  termRows(k, s, ps, byAddress, depth, { standalone = false } = {}) {
     const tabs = new Set((s.tabs ?? []).map((t) => t.id));
     const STATUS = { blocked: "needs_you", failed: "failed", working: "working", done: "done", idle: "idle" };
     const FIRST = { needs_you: 0, failed: 1 };
@@ -1042,8 +1035,11 @@ export default class Sidebar {
       .sort((a, b) => (FIRST[a.stage] ?? 2) - (FIRST[b.stage] ?? 2));
     const MAX = 4;
     const shown = terms.length > MAX ? terms.slice(0, MAX - 1) : terms;
-    const pad = depth ? 16 + depth * 22 : 34;
+    const pad = standalone ? 8 + depth * 22 : depth ? 16 + depth * 22 : 34;
+    const work = (shared("cockpit.app") ?? "work") === "work";
     const line = ({ p, r, stage }) => {
+      // Standing in for its space's row, a line is as tall, marks the terminal in front and opens the space's menu.
+      const on = standalone && work && s.active && this.frame.focused?.terminal === p.terminal;
       const name = p.program?.name || (r ? "Agent" : "Terminal");
       // A shell's title is often `user@host:folder`: the folder says more.
       const title = (r?.title || p.title || "").replace(/^[^@\s]+@[^:\s]+:\s*/, "");
@@ -1052,24 +1048,27 @@ export default class Sidebar {
       const named = Boolean(title) && title !== name && title !== p.terminal;
       return h_flex()
         .id(`term-${p.terminal}`)
-        .h(22)
+        .h(standalone ? 26 : 22)
         .pl(pad)
         .pr(8)
-        .gap(6)
+        .gap(standalone ? 8 : 6)
         .items_center()
         .rounded(RADIUS.md)
         .cursor_pointer()
+        .when(on, (e) => e.bg(k.selected))
         .hover((st) => st.bg(k.accent))
+        .when(standalone, (e) => e.on_mouse_down("right", () => openOverlay({ mod: "menu", kind: "popup", width: 200, height: 260, props: { tab: "space", target: { id: s.id } } })))
         .tooltip(state ? `${name} · ${state}` : name)
         .on_click((_e, cx) => {
           if (r) return this.agents.go(cx, r);
+          if (standalone) run("space.select", { id: s.id });
           run("tab.select", { id: p.tab });
           run("pane.focus", { pane: p.pane });
           showPanes();
         })
-        .child(h_flex().w(12).flex_none().justify_center().child(stage ? StageMark(`term-${p.terminal}`, stage, { size: 6, status: r?.status, background: r?.background }) : Icon("terminal", { size: 11, color: k.dim })))
+        .child(h_flex().w(standalone ? 18 : 12).flex_none().justify_center().child(stage ? StageMark(`term-${p.terminal}`, stage, { size: 6, status: r?.status, background: r?.background }) : Icon("terminal", { size: standalone ? 13 : 11, color: k.dim })))
         .when(Boolean(r) || p.program?.agent, (e) => e.child(AgentLogo(r ? { ...r, program: p.program } : { program: p.program }, { size: 12, color: k.mutedFg })))
-        .child(div().min_w(0).truncate().text_size(TEXT.sm).text_color(stage === "needs_you" ? k.blocked : k.mutedFg).child(named ? title : name))
+        .child(div().min_w(0).truncate().text_size(standalone ? TEXT.base : TEXT.sm).text_color(stage === "needs_you" ? k.blocked : on ? k.foreground : k.mutedFg).child(named ? title : name))
         .when(named, (e) => e.child(div().flex_none().text_size(TEXT.xs).text_color(k.dim).child(name)));
     };
     const out = shown.map(line);
