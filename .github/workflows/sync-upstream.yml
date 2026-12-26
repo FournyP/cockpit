@@ -1,0 +1,204 @@
+name: sync-upstream
+
+# Fork only: rebases dev on upstream main. Clean and green pushes dev; anything else opens a draft PR from sync/<sha>.
+on:
+  workflow_dispatch:
+    inputs:
+      promote:
+        description: "A reviewed sync/<sha> branch to make the new dev"
+        required: false
+        default: ""
+
+concurrency:
+  group: sync-upstream
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+env:
+  UPSTREAM: https://github.com/quaresc/cockpit.git
+
+jobs:
+  sync:
+    if: inputs.promote == ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      # No stored credentials: only the two push steps see SYNC_TOKEN.
+      - uses: actions/checkout@v4
+        with:
+          ref: dev
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Rebase on upstream main
+        id: rebase
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git config core.editor true
+          git remote add upstream "$UPSTREAM"
+          git fetch --no-tags upstream main
+          sha=$(git rev-parse --short upstream/main)
+          {
+            echo "sha=$sha"
+            echo "old=$(git rev-parse HEAD)"
+            echo "old_base=$(git merge-base HEAD upstream/main)"
+          } >> "$GITHUB_OUTPUT"
+          if git merge-base --is-ancestor upstream/main HEAD; then
+            echo "state=current" >> "$GITHUB_OUTPUT"
+          elif git ls-remote --exit-code --heads origin "sync/$sha" >/dev/null; then
+            echo "state=pending" >> "$GITHUB_OUTPUT"
+          elif git rebase upstream/main; then
+            echo "state=clean" >> "$GITHUB_OUTPUT"
+          else
+            echo "state=conflict" >> "$GITHUB_OUTPUT"
+          fi
+
+      # Reads and edits files and runs git only: no network, no push, no code from the checkout.
+      - name: Resolve conflicts with Claude
+        if: steps.rebase.outputs.state == 'conflict'
+        uses: anthropics/claude-code-action@v1
+        with:
+          claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+          github_token: ${{ github.token }}
+          prompt: |
+            This checkout is a fork of cockpit in the middle of `git rebase upstream/main`: the fork's commits are being
+            replayed on the new upstream, and the current one stopped on conflicts.
+
+            Finish the rebase:
+            1. `git status` lists the conflicted files. For each, read both sides and the commit being replayed
+               (`git show REBASE_HEAD`), then edit the file so it keeps upstream's new behaviour and the fork's change.
+            2. `git add` the resolved files, then `git rebase --continue`. Repeat until the rebase is done.
+            3. Use `git rebase --skip` only when upstream already contains the whole change of the commit being replayed.
+
+            Rules:
+            - Files under `packages/*/mods/` are generated copies of `app/mods/cockpit/`: resolve the file in
+              `app/mods/cockpit/` first and give each copy the same resolution.
+            - Change nothing outside the conflicted hunks. Do not reformat, rename or refactor.
+            - Do not abort the rebase, do not push, do not create branches.
+            - If a conflict cannot be resolved with confidence, stop and say which file and why.
+          claude_args: |
+            --max-turns 80
+            --allowedTools "Read,Edit,Write,Grep,Glob,Bash(git status:*),Bash(git diff:*),Bash(git log:*),Bash(git show:*),Bash(git add:*),Bash(git rm:*),Bash(git checkout:*),Bash(git rebase:*)"
+
+      - name: Check the rebase finished
+        if: steps.rebase.outputs.state == 'conflict'
+        run: |
+          test ! -d .git/rebase-merge && test ! -d .git/rebase-apply
+          git merge-base --is-ancestor upstream/main HEAD
+          test -z "$(git status --porcelain --untracked-files=no)"
+          if git diff upstream/main HEAD | grep -qE '^\+(<<<<<<<|>>>>>>>)( |$)'; then
+            echo "::error::conflict markers left in the rebased commits"
+            exit 1
+          fi
+
+      - uses: actions/setup-node@v4
+        if: steps.rebase.outputs.state == 'clean' || steps.rebase.outputs.state == 'conflict'
+        with:
+          node-version: "22"
+      - uses: dtolnay/rust-toolchain@stable
+        if: steps.rebase.outputs.state == 'clean' || steps.rebase.outputs.state == 'conflict'
+        with:
+          components: clippy, rustfmt
+      - uses: Swatinem/rust-cache@v2
+        if: steps.rebase.outputs.state == 'clean' || steps.rebase.outputs.state == 'conflict'
+        with:
+          workspaces: herdr/tui
+
+      # The Linux part of check.yml; a draft PR runs the whole of it.
+      - name: Verify
+        id: verify
+        if: steps.rebase.outputs.state == 'clean' || steps.rebase.outputs.state == 'conflict'
+        continue-on-error: true
+        run: |
+          set -e
+          for f in app/mods/cockpit/*.js; do node --input-type=module --check < "$f" || { echo "$f"; exit 1; }; done
+          node scripts/packages.mjs --check
+          node --experimental-vm-modules --test app/tests/*.test.mjs
+          node --test browser/tests/*.test.mjs
+          cd herdr/tui
+          cargo fmt --check
+          cargo clippy --workspace --all-targets --locked -- -D warnings
+          cargo test --workspace --locked --no-fail-fast
+
+      - name: Push dev
+        id: push
+        if: steps.rebase.outputs.state == 'clean' && steps.verify.outcome == 'success'
+        env:
+          SYNC_TOKEN: ${{ secrets.SYNC_TOKEN }}
+          OLD: ${{ steps.rebase.outputs.old }}
+        run: |
+          git push --force-with-lease="dev:$OLD" "https://x-access-token:${SYNC_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" HEAD:refs/heads/dev
+
+      - name: Open a draft pull request
+        id: pr
+        if: steps.rebase.outputs.state == 'conflict' || (steps.rebase.outputs.state == 'clean' && steps.verify.outcome != 'success')
+        env:
+          GH_TOKEN: ${{ secrets.SYNC_TOKEN }}
+          SHA: ${{ steps.rebase.outputs.sha }}
+          OLD: ${{ steps.rebase.outputs.old }}
+          OLD_BASE: ${{ steps.rebase.outputs.old_base }}
+          STATE: ${{ steps.rebase.outputs.state }}
+          VERIFY: ${{ steps.verify.outcome }}
+        run: |
+          branch="sync/$SHA"
+          git push "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" "HEAD:refs/heads/$branch"
+          {
+            echo "dev rebased on upstream \`$SHA\`. Rebase: **$STATE**. Verify: **$VERIFY**."
+            echo
+            echo "Do not merge. Once reviewed, make it the new dev:"
+            echo
+            echo "    gh workflow run sync-upstream.yml -R $GITHUB_REPOSITORY --ref dev -f promote=$branch"
+            echo
+            echo "How each fork commit changed (\`git range-diff\`):"
+            echo
+            echo '```diff'
+            git range-diff "$OLD_BASE..$OLD" upstream/main..HEAD | head -c 55000
+            echo '```'
+          } > "$RUNNER_TEMP/body.md"
+          gh pr list --repo "$GITHUB_REPOSITORY" --base dev --state open --json number,headRefName \
+            --jq '.[] | "\(.number) \(.headRefName)"' |
+            while read -r number head; do
+              case "$head" in
+                "$branch") ;;
+                sync/*) gh pr close "$number" --repo "$GITHUB_REPOSITORY" --delete-branch --comment "Superseded by $branch." ;;
+              esac
+            done
+          gh pr create --repo "$GITHUB_REPOSITORY" --draft --base dev --head "$branch" \
+            --title "Sync with upstream $SHA" --body-file "$RUNNER_TEMP/body.md"
+
+      - name: Summary
+        if: always()
+        env:
+          STATE: ${{ steps.rebase.outputs.state }}
+          VERIFY: ${{ steps.verify.outcome }}
+          PUSHED: ${{ steps.push.outcome }}
+          PR: ${{ steps.pr.outcome }}
+          SHA: ${{ steps.rebase.outputs.sha }}
+        run: echo "upstream $SHA, rebase $STATE, verify $VERIFY, push dev $PUSHED, pull request $PR" >> "$GITHUB_STEP_SUMMARY"
+
+  promote:
+    if: inputs.promote != ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: dev
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Make the reviewed branch the new dev
+        env:
+          BRANCH: ${{ inputs.promote }}
+          SYNC_TOKEN: ${{ secrets.SYNC_TOKEN }}
+        run: |
+          case "$BRANCH" in
+            sync/*) ;;
+            *) echo "::error::$BRANCH is not a sync/<sha> branch"; exit 1 ;;
+          esac
+          git fetch --no-tags origin "refs/heads/$BRANCH:refs/remotes/origin/$BRANCH"
+          remote="https://x-access-token:${SYNC_TOKEN}@github.com/${GITHUB_REPOSITORY}.git"
+          git push --force-with-lease="dev:$(git rev-parse HEAD)" "$remote" "refs/remotes/origin/$BRANCH:refs/heads/dev"
+          git push "$remote" --delete "$BRANCH"
