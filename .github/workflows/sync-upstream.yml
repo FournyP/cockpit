@@ -1,6 +1,7 @@
 name: sync-upstream
 
-# Fork only: rebases dev on upstream main. Clean and green pushes dev; anything else opens a draft PR from sync/<sha>.
+# Fork only: fast-forwards main to upstream, then rebases dev on main. Clean and green pushes dev; anything else opens a
+# draft PR from sync/<sha>. Keep the publish workflow disabled here: a version bump on main would release the fork.
 on:
   workflow_dispatch:
     inputs:
@@ -25,32 +26,40 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 60
     steps:
-      # No stored credentials: only the two push steps see SYNC_TOKEN.
+      # No stored credentials: only the push steps see SYNC_TOKEN.
       - uses: actions/checkout@v4
         with:
           ref: dev
           fetch-depth: 0
           persist-credentials: false
 
-      - name: Rebase on upstream main
+      # Not forced: fails if main has commits of its own.
+      - name: Fast-forward main to upstream
+        env:
+          SYNC_TOKEN: ${{ secrets.SYNC_TOKEN }}
+        run: |
+          git remote add upstream "$UPSTREAM"
+          git fetch --no-tags upstream main
+          git push "https://x-access-token:${SYNC_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" upstream/main:refs/heads/main
+          git fetch --no-tags origin main
+
+      - name: Rebase dev on main
         id: rebase
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git config core.editor true
-          git remote add upstream "$UPSTREAM"
-          git fetch --no-tags upstream main
-          sha=$(git rev-parse --short upstream/main)
+          sha=$(git rev-parse --short origin/main)
           {
             echo "sha=$sha"
             echo "old=$(git rev-parse HEAD)"
-            echo "old_base=$(git merge-base HEAD upstream/main)"
+            echo "old_base=$(git merge-base HEAD origin/main)"
           } >> "$GITHUB_OUTPUT"
-          if git merge-base --is-ancestor upstream/main HEAD; then
+          if git merge-base --is-ancestor origin/main HEAD; then
             echo "state=current" >> "$GITHUB_OUTPUT"
           elif git ls-remote --exit-code --heads origin "sync/$sha" >/dev/null; then
             echo "state=pending" >> "$GITHUB_OUTPUT"
-          elif git rebase upstream/main; then
+          elif git rebase origin/main; then
             echo "state=clean" >> "$GITHUB_OUTPUT"
           else
             echo "state=conflict" >> "$GITHUB_OUTPUT"
@@ -64,7 +73,7 @@ jobs:
           claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
           github_token: ${{ github.token }}
           prompt: |
-            This checkout is a fork of cockpit in the middle of `git rebase upstream/main`: the fork's commits are being
+            This checkout is a fork of cockpit in the middle of `git rebase origin/main`: the fork's commits are being
             replayed on the new upstream, and the current one stopped on conflicts.
 
             Finish the rebase:
@@ -87,9 +96,9 @@ jobs:
         if: steps.rebase.outputs.state == 'conflict'
         run: |
           test ! -d .git/rebase-merge && test ! -d .git/rebase-apply
-          git merge-base --is-ancestor upstream/main HEAD
+          git merge-base --is-ancestor origin/main HEAD
           test -z "$(git status --porcelain --untracked-files=no)"
-          if git diff upstream/main HEAD | grep -qE '^\+(<<<<<<<|>>>>>>>)( |$)'; then
+          if git diff origin/main HEAD | grep -qE '^\+(<<<<<<<|>>>>>>>)( |$)'; then
             echo "::error::conflict markers left in the rebased commits"
             exit 1
           fi
@@ -155,7 +164,7 @@ jobs:
             echo "How each fork commit changed (\`git range-diff\`):"
             echo
             echo '```diff'
-            git range-diff "$OLD_BASE..$OLD" upstream/main..HEAD | head -c 55000
+            git range-diff "$OLD_BASE..$OLD" origin/main..HEAD | head -c 55000
             echo '```'
           } > "$RUNNER_TEMP/body.md"
           gh pr list --repo "$GITHUB_REPOSITORY" --base dev --state open --json number,headRefName \
