@@ -91,7 +91,7 @@ test("one render reads the host's terminals and focus once and builds each space
   assert.equal(built.length, N);
 });
 
-test("a worktree's space is drawn once, under the first of the spaces on its main checkout", async () => {
+test("a worktree's space is drawn once, after every space on its main checkout", async () => {
   const folders = { main1: "/src/api", main2: "/src/api", other: "/src/web", tree: "/src/api-quotas" };
   const spaces = Object.entries(folders).map(([id, folder]) => ({ id, name: id, folder, tabs: [] }));
   const drawn = [];
@@ -119,11 +119,12 @@ test("a worktree's space is drawn once, under the first of the spaces on its mai
     },
   });
   const sidebar = Object.create(Sidebar.prototype);
-  const api = { common: "/src/api/.git", linked: false };
-  const repos = new Map([["/src/api", api], ["/src/web", { common: "/src/web/.git", linked: false }], ["/src/api-quotas", { ...api, linked: true }]]);
-  Object.assign(sidebar, { folded: new Set(), repos, machineList: [], drag: null });
+  const api = { common: "/src/api/.git", top: "/src/api", linked: false };
+  const repos = new Map([["/src/api", api], ["/src/web", { common: "/src/web/.git", top: "/src/web", linked: false }], ["/src/api-quotas", { ...api, top: "/src/api-quotas", linked: true }]]);
+  const hover = { track: (el) => el, is: () => false };
+  Object.assign(sidebar, { folded: new Set(), repos, worktrees: new Map(), folders: new Map(), hover, machineList: [], drag: null });
   sidebar.agents = { rows: [], pins: [], value: { rows: [], tickets: [] } };
   sidebar.spaceRows({}, { notify() {}, spawn() {} });
   const ids = spaces.map((s) => `space-${s.id}`);
-  assert.deepEqual(drawn.filter((id) => ids.includes(id)), ["space-main1", "space-tree", "space-main2", "space-other"]);
+  assert.deepEqual(drawn.filter((id) => ids.includes(id)), ["space-main1", "space-main2", "space-tree", "space-other"]);
 });
