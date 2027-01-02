@@ -22,6 +22,9 @@ export function projectPanels() {
   return panels.on;
 }
 
+/** Whether the panels follow a space on another machine: cockpit's read this computer's files, Herdr's own read it. */
+export const onMachine = () => !shared(WHERE)?.cwd && Boolean(spaces().find((s) => s.active)?.machine);
+
 async function readPanels() {
   const { home, cache } = await (async () => hub.install())().catch(() => ({}));
   for (const path of [cache && `${cache}/config.json`, home && `${home}/.config/cockpit/config.json`].filter(Boolean)) {

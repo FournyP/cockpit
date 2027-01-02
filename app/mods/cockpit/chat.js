@@ -1035,7 +1035,8 @@ export default class Chat {
     const said = `${handle} ${cwd} ${repos.map((r) => r.path).join(" ")}`;
     if (!handle || said === this.reviewed || this.front === false) return;
     this.reviewed = said;
-    showWhere(cwd ? { cwd, repos } : null);
+    // Another machine's folder is not on this disk: the panels follow the focused space instead.
+    showWhere(cwd && !elsewhere(this.value?.agent) ? { cwd, repos } : null);
     followInReview(handle, repos[0]?.path ?? cwd);
   }
 

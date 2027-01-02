@@ -128,3 +128,51 @@ test("a worktree's space is drawn once, after every space on its main checkout",
   const ids = spaces.map((s) => `space-${s.id}`);
   assert.deepEqual(drawn.filter((id) => ids.includes(id)), ["space-main1", "space-main2", "space-tree", "space-other"]);
 });
+
+test("a space's repository is asked of its own machine, only while connected, and again after a failure", async () => {
+  const asked = [], later = [], pending = [];
+  let fails = true;
+  const { default: Sidebar } = await load("./sidebar.js", {
+    net: { default: { connect: async () => { throw new Error("no hub here"); } } },
+    herdr: {
+      exec: async (_bin, _args, { cwd, on }) => {
+        asked.push([cwd, on]);
+        if (cwd === "/tmp") return { code: 128, stdout: "" };
+        if (on && fails) throw new Error("connection lost");
+        return { code: 0, stdout: `${cwd}\n${cwd}/.git\n` };
+      },
+    },
+  });
+  const sidebar = Object.create(Sidebar.prototype);
+  Object.assign(sidebar, { repos: new Map(), machineList: [{ name: "vps", state: "asleep" }] });
+  const cx = { notify() {}, spawn: (fn) => pending.push(fn(cx)), timer: { after: (_ms, fn) => later.push(fn) } };
+  const look = async (on) => (sidebar.repoOf("/src/api", cx, on), await Promise.all(pending.splice(0)), sidebar.repoOf("/src/api", cx, on));
+  assert.equal((await look(null)).top, "/src/api");
+  assert.equal(await look("vps"), null);
+  assert.deepEqual(asked, [["/src/api", null]], "nothing asked of a machine that is not connected");
+  sidebar.machineList[0].state = "connected";
+  assert.equal(await look("vps"), null);
+  fails = false;
+  later.pop()(cx);
+  assert.equal((await look("vps")).top, "/src/api");
+  assert.deepEqual(asked.slice(1), [["/src/api", "vps"], ["/src/api", "vps"]]);
+  sidebar.repoOf("/tmp", cx, "vps");
+  await Promise.all(pending);
+  assert.equal(later.length, 0, "a folder outside git is an answer, not a failure");
+});
+
+test("another machine is asked one thing at a time, and a lookup that fails does not hold the next", async () => {
+  const { default: Sidebar } = await load("./sidebar.js", { net: { default: {} }, herdr: {} });
+  const sidebar = Object.create(Sidebar.prototype);
+  const started = [], ends = [];
+  const ask = (name) => sidebar.lookup("vps", () => (started.push(name), new Promise((done, fail) => ends.push({ done, fail }))));
+  const first = ask("a"), second = ask("b");
+  await null;
+  assert.deepEqual(started, ["a"]);
+  ends[0].fail(new Error("connection lost"));
+  await assert.rejects(first);
+  await new Promise(setImmediate);
+  assert.deepEqual(started, ["a", "b"]);
+  ends[1].done("ok");
+  assert.equal(await second, "ok");
+});

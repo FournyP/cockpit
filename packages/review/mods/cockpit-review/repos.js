@@ -5,6 +5,7 @@ import { exec, run, shared, setShared, readTextFile, writeTextFile, home, hc, sp
 import * as hub from "./hub.js";
 import { openMenu } from "./ui.js";
 import { openCode } from "./code.js";
+import { openInEditor } from "./editor.js";
 import { folderName } from "./spacetree.js";
 
 export const PROJECTS = "2code.projects";
@@ -38,7 +39,8 @@ export const APPS = [
 const trim = (path) => String(path).replace(/\/+$/, "") || "/";
 let aliases = new Map();
 
-/** Real paths of saved folders that the list names through a symlink, mapped to the path the list holds. */
+/** Real paths of saved folders that the list names through a symlink, mapped to the path the list holds; another
+ * machine's start with its name and a colon. */
 export function useAliases(map) {
   aliases = map;
 }
@@ -52,9 +54,10 @@ export function withProject(list, path) {
   return list.some((p) => same(p, path)) ? list : [...list, { path: listed(path), machine: null }];
 }
 
-/** The list without `path`. */
-export function withoutProject(list, path) {
-  return list.filter((p) => !same(p, path));
+/** The list without `path` on `machine` (null: this computer). */
+export function withoutProject(list, path, machine = null) {
+  const there = aliases.get(`${machine}:${trim(path)}`) ?? trim(path);
+  return list.filter((p) => (machine ? p.machine !== machine || trim(p.path) !== there : !same(p, path)));
 }
 
 /** The list with the top-level `paths` first in that order (added when missing), then every other entry as it was. */
@@ -160,11 +163,31 @@ function cleared(main, script, what, verb, args) {
 
 const enc = (o) => encodeURIComponent(JSON.stringify(o));
 const item = (label, icon, verb, args, extra = {}) => ({ label, icon, command: `repo:${verb}:${enc(args)}`, ...extra });
-const isSaved = (path) => saved().some((p) => same(p, path));
+const isSaved = (path, machine = null) => withoutProject(saved(), path, machine).length < saved().length;
 const revealLabel = () => ({ macos: "Reveal in Finder", windows: "Show in Explorer" })[win()?.platform] ?? "Open its folder";
+
+/** The items of another machine's rows: what works there through Herdr, its git or an editor over SSH. */
+const remoteItems = (path, machine, space = null) => [
+  item("New terminal", "terminal", "remote-terminal", { path, machine, space }),
+  "separator",
+  item("Open in editor", "external", "editor", { path, machine }),
+  item("Copy path", "copy", "copy", { text: path }),
+];
+
+/** A group's or repository's menu on another machine. */
+function remoteMenu({ path, machine }) {
+  openMenu([
+    ...remoteItems(path, machine),
+    "separator",
+    isSaved(path, machine)
+      ? item("Remove from the list", "x", "remove", { path, machine }, { destructive: true })
+      : item("Keep in the list", "folder-git", "keep", { path, machine }),
+  ], { width: 240 });
+}
 
 /** A group's menu: a terminal in the folder, add a project, open the folder elsewhere, take the group off the list. */
 export function groupMenu(row) {
+  if (row.machine) return remoteMenu(row);
   openMenu([
     item("New terminal", "terminal", "folder-terminal", { path: row.path }),
     item("Add a project…", "folder-git", "add", {}),
@@ -179,6 +202,7 @@ export function groupMenu(row) {
 
 /** A repository's menu: a new worktree or terminal, its templates, open it elsewhere, take it off the list. */
 export function repoMenu(row) {
+  if (row.machine) return remoteMenu(row);
   openMenu([
     item("New worktree…", "git-branch", "worktree-new", { main: row.path }),
     item("New terminal", "terminal", "terminal", { top: row.path, main: row.path }),
@@ -194,7 +218,15 @@ export function repoMenu(row) {
 }
 
 /** A checkout's menu, with a space on it or none: a space or terminal there, its branch, open it elsewhere, remove it. */
-export function checkoutMenu({ path, main, linked, branch, space = null }) {
+export function checkoutMenu({ path, main, linked, branch, space = null, machine = null }) {
+  if (machine) {
+    return openMenu([
+      !space && item("Open a space here", "plus", "space", { path, machine }),
+      ...remoteItems(path, machine, space),
+      "separator",
+      item("Switch branch…", "git-branch", "branches", { top: path, machine }),
+    ], { width: 240 });
+  }
   openMenu([
     !space && item("Open a space here", "plus", "space", { path }),
     item("New terminal", "terminal", "terminal", { top: path, main, space }),
@@ -270,7 +302,7 @@ async function openTerminal(cx, { space, folder, name, commands }) {
   const tabsOf = (id) => new Set((spaces().find((s) => s.id === id)?.tabs ?? []).map((t) => t.id));
   const before = space ? tabsOf(space) : new Set(spaces().map((s) => s.id));
   if (space) run("tab.new", { space, folder, ...(name ? { name } : {}) });
-  else run("space.new", { folder, ...(name ? { name } : {}) });
+  else run("space.new", { folder, machine: "", ...(name ? { name } : {}) });
   if (!commands.length) return;
   for (let i = 0; i < 60; i++) {
     const tab = space ? spaces().find((s) => s.id === space)?.tabs?.find((t) => !before.has(t.id)) : spaces().find((s) => !before.has(s.id))?.tabs?.[0];
@@ -283,8 +315,8 @@ async function openTerminal(cx, { space, folder, name, commands }) {
   }
 }
 
-async function git(cwd, args) {
-  const r = await exec("git", args, { cwd, timeout: 60_000 });
+async function git(cwd, args, on = null) {
+  const r = await exec("git", args, { cwd, on, timeout: 60_000 });
   if (r.code !== 0) throw new Error((r.stderr || r.stdout || `git exited ${r.code}`).trim());
   return r.stdout;
 }
@@ -314,9 +346,9 @@ export async function newWorktree(main, args = {}) {
   openOverlay({ mod: "worktree", kind: "dialog", width: 460, height: 280, props: { folder: main, action: "new", ...setup } });
 }
 
-/** A new space with a shell in a folder of repositories, which runs no 2code.json: the folder is no project. */
-export function folderTerminal(path) {
-  run("space.new", { folder: path });
+/** A new space with a shell in a folder, which runs no 2code.json. Without a machine Herdr takes the focused space's. */
+export function folderTerminal(path, machine = null) {
+  run("space.new", { folder: path, machine: machine ?? "" });
 }
 
 /** `repo:<verb>:<args>` from a menu item: acts only with the key its menu minted, else does nothing. */
@@ -337,6 +369,7 @@ export function repoCommand(arg, cx, ctx) {
 const FAILED = {
   apps: "Could not list the apps",
   open: "Could not open it",
+  editor: "Could not open the editor",
   terminal: "Could not open a terminal",
   templates: "Could not read the templates",
   template: "Could not open the template",
@@ -350,8 +383,14 @@ const FAILED = {
 
 const ACTIONS = {
   add: () => addProject(),
-  remove: ({ path }) => setShared(PROJECTS, withoutProject(saved(), path)),
-  space: ({ path }) => run("space.new", { folder: path }),
+  remove: ({ path, machine }) => setShared(PROJECTS, withoutProject(saved(), path, machine)),
+  keep: ({ path, machine }) => setShared(PROJECTS, [...withoutProject(saved(), path, machine), { path: trim(path), machine }]),
+  space: ({ path, machine }) => folderTerminal(path, machine),
+  "remote-terminal": ({ path, machine, space }) => (space ? run("tab.new", { space, folder: path }) : folderTerminal(path, machine)),
+  editor: async ({ path, machine }) => {
+    const failed = await openInEditor(path, machine);
+    if (failed) throw new Error(failed);
+  },
   "folder-terminal": ({ path }) => folderTerminal(path),
   copy: ({ text }, cx) => cx.write_to_clipboard(text),
   reveal: ({ path }) => reveal(path),
@@ -422,13 +461,13 @@ const ACTIONS = {
       if ((await readTextFile(`${top}/.git`).catch(() => null)) === null) return changed();
     }
   },
-  branches: async ({ top }) => {
-    const out = await git(top, ["for-each-ref", "--sort=-committerdate", "--count=20", "--format=%(HEAD)%(refname:short)", "refs/heads"]);
+  branches: async ({ top, machine }) => {
+    const out = await git(top, ["for-each-ref", "--sort=-committerdate", "--count=20", "--format=%(HEAD)%(refname:short)", "refs/heads"], machine);
     const rows = out.split("\n").filter(Boolean).map((l) => ({ current: l.startsWith("*"), name: l.slice(1) }));
-    openMenu(rows.map((b) => (b.current ? { label: b.name, icon: "git-branch", check: true, info: true } : item(b.name, "git-branch", "switch", { top, branch: b.name }))), { width: 300 });
+    openMenu(rows.map((b) => (b.current ? { label: b.name, icon: "git-branch", check: true, info: true } : item(b.name, "git-branch", "switch", { top, branch: b.name, machine }))), { width: 300 });
   },
-  switch: async ({ top, branch }) => {
-    await git(top, ["switch", branch]);
+  switch: async ({ top, branch, machine }) => {
+    await git(top, ["switch", branch], machine);
     changed();
     notify({ title: `Switched to ${branch}`, level: "success", timeout: 3000 });
   },

@@ -323,7 +323,8 @@ test("every shell the mod runs goes through hub.tool, so Windows finds Git's sh"
   const { readdir } = await import("node:fs/promises");
   const folder = new URL("../mods/cockpit/", import.meta.url);
   for (const name of (await readdir(folder)).filter((n) => n.endsWith(".js"))) {
-    const text = await readFile(new URL(name, folder), "utf8");
+    // hub.remoteShell runs on another machine, which has its own sh.
+    const text = (await readFile(new URL(name, folder), "utf8")).replace(/^export const remoteShell = .*$/m, "");
     assert.doesNotMatch(text, /exec\(\s*["'](?:sh|bash)["']/, name);
   }
 });

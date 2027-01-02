@@ -44,22 +44,25 @@ export function parseWorktrees(text) {
 
 /**
  * The spaces as rows to draw: groups from 2code's list (`saved`, each entry once looked at carrying `kind` and
- * `children`), then each repository's checkouts from `checkouts` with the spaces on them.
+ * `children`), then each repository's checkouts from `checkouts` with the spaces on them. One machine's at a time:
+ * `machine` is null for this computer, and its name starts the keys of another's rows, whose paths may be the same.
  */
-export function spaceTree(info, checkouts = new Map(), saved = [], collapsed = new Set()) {
+export function spaceTree(everySpace, checkouts = new Map(), saved = [], collapsed = new Set(), machine = null) {
+  const info = everySpace.filter((r) => (r.s.machine ?? null) === machine);
+  const keyed = (key) => (machine ? `${machine}:${key}` : key);
   const repos = new Map();
   const repoOf = (key) => {
     if (!repos.has(key)) repos.set(key, { key, main: mainOf(key), spaces: [], at: Infinity });
     return repos.get(key);
   };
   for (const r of info) {
-    if (!r.repo || r.s.machine) continue;
+    if (!r.repo) continue;
     const repo = repoOf(r.repo.common);
     repo.spaces.push(r);
     repo.at = Math.min(repo.at, r.i);
   }
   const local = saved
-    .filter((p) => p && typeof p.path === "string" && !p.machine)
+    .filter((p) => p && typeof p.path === "string" && (p.machine ?? null) === machine)
     .map((p) => ({ ...p, path: p.path.replace(/\/+$/, ""), order: p.order ?? [] }));
   for (const p of local) {
     if (p.kind === "repo") repoOf(`${p.path}/.git`);
@@ -100,8 +103,8 @@ export function spaceTree(info, checkouts = new Map(), saved = [], collapsed = n
     else if (p.kind === "repo" && !groupOf.has(`${p.path}/.git`)) add({ repo: repos.get(`${p.path}/.git`) }, `${p.path}/.git`);
   }
   for (const r of info) {
-    const repo = r.repo && !r.s.machine ? repos.get(r.repo.common) : null;
-    const group = repo ? groupOf.get(repo.key) : [...groups.keys()].find((path) => !r.s.machine && r.place === path);
+    const repo = r.repo ? repos.get(r.repo.common) : null;
+    const group = repo ? groupOf.get(repo.key) : [...groups.keys()].find((path) => r.place === path);
     if (group !== undefined) add({ group: groups.get(group) }, `g:${group}`);
     else if (repo) add({ repo }, repo.key);
     else units.push({ row: r });
@@ -109,16 +112,16 @@ export function spaceTree(info, checkouts = new Map(), saved = [], collapsed = n
 
   const out = [];
   const space = (r, depth, tree, extra = {}) =>
-    out.push({ kind: "space", key: r.s.id, depth, tree, linked: Boolean(r.repo?.linked), machine: r.s.machine ?? null, s: r.s, i: r.i, ...extra });
+    out.push({ kind: "space", key: r.s.id, depth, tree, linked: Boolean(r.repo?.linked), machine, s: r.s, i: r.i, ...extra });
   const emitRepo = (repo, depth, parent = null) => {
-    const open = !collapsed.has(repo.key);
-    out.push({ kind: "repo", key: repo.key, depth, parent, machine: null, name: folderName(repo.main), path: repo.main, open, count: repo.checkouts.length });
+    const open = !collapsed.has(keyed(repo.key));
+    out.push({ kind: "repo", key: keyed(repo.key), depth, parent, machine, name: folderName(repo.main), path: repo.main, open, count: repo.checkouts.length });
     if (!open) return;
     for (const c of repo.checkouts) {
       const label = c.branch ?? folderName(c.path);
       const here = repo.spaces.filter((r) => (r.repo.top ?? r.place) === c.path).sort((a, b) => a.i - b.i);
       const at = { top: c.path, repoMain: repo.main, branch: c.branch, main: c.main };
-      if (!here.length) out.push({ kind: "checkout", key: `c:${c.path}`, depth: depth + 1, machine: null, name: label, path: c.path, ...at });
+      if (!here.length) out.push({ kind: "checkout", key: keyed(`c:${c.path}`), depth: depth + 1, machine, name: label, path: c.path, ...at });
       for (const r of here) space(r, depth + 1, true, { label, shared: here.length > 1, ...at });
     }
   };
@@ -127,11 +130,11 @@ export function spaceTree(info, checkouts = new Map(), saved = [], collapsed = n
     else if (u.repo) emitRepo(u.repo, 0);
     else {
       const g = u.group;
-      const key = `g:${g.path}`;
+      const key = keyed(`g:${g.path}`);
       const open = !collapsed.has(key);
-      out.push({ kind: "group", key, depth: 0, parent: null, machine: null, name: g.name || folderName(g.path), path: g.path, open, count: g.members.length });
+      out.push({ kind: "group", key, depth: 0, parent: null, machine, name: g.name || folderName(g.path), path: g.path, open, count: g.members.length });
       if (!open) continue;
-      for (const r of info.filter((x) => !x.repo && !x.s.machine && x.place === g.path)) space(r, 1, false, { onFolder: true });
+      for (const r of info.filter((x) => !x.repo && x.place === g.path)) space(r, 1, false, { onFolder: true });
       const rank = (m) => {
         const at = g.order.indexOf(m.main);
         return at >= 0 ? at : g.order.length + (Number.isFinite(m.at) ? m.at : 1e6);

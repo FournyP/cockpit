@@ -462,6 +462,9 @@ export async function tool(name) {
 /** A shell script with Git's utilities on PATH on Windows. */
 export const shellScript = (script) => win()?.platform === "windows" ? `PATH="/usr/bin:$PATH"; export PATH\n${script}` : script;
 
+/** Runs a script with another machine's own sh, whatever this one is. */
+export const remoteShell = (on, script, ...args) => exec("sh", ["-c", script, "cockpit", ...args], { on });
+
 /** exec() of a command that may be a .cmd shim (code, cursor). On Windows the shim is run by name, never through cmd /c, so the
  *  arguments are escaped for a batch file by Herdr's Rust exec (1.77.2+ refuses what it cannot escape); an editor shipping an .exe is run as it is. */
 export const execCommand = (name, args) => (win()?.platform === "windows" ? exec(`${name}.cmd`, args).catch(() => exec(name, args)) : exec(name, args));

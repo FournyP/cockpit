@@ -18,7 +18,7 @@ function find(node, id) {
   return null;
 }
 
-async function fixture({ layoutName = "cockpit-chat", shared: given = {} } = {}) {
+async function fixture({ layoutName = "cockpit-chat", shared: given = {}, spaces = [] } = {}) {
   const tree = JSON.parse(await readFile(new URL(`../layouts/${layoutName}.json`, import.meta.url), "utf8"));
   const calls = [];
   const state = new Map(Object.entries({ layout: layoutName, "cockpit.app": "chat", ...given }));
@@ -47,7 +47,7 @@ async function fixture({ layoutName = "cockpit-chat", shared: given = {} } = {})
       layout: () => tree,
       shared: (key) => state.get(key) ?? null,
       setShared: (key, value) => state.set(key, value),
-      spaces: () => [],
+      spaces: () => spaces,
       agents: () => [],
       focused: () => null,
       panes: () => [],
@@ -86,7 +86,7 @@ async function fixture({ layoutName = "cockpit-chat", shared: given = {} } = {})
     modules.set(name, module);
     return module;
   }
-  const module = new SourceTextModule('export * as screens from "./screens.js"; export * as top from "./chat-top.js"; export * as commands from "./commands.js"; export { default as SidePeek } from "./side-peek.js"; export { default as PanelPeek } from "./panel-peek.js"; export { default as Code, openCode } from "./code.js";', { context });
+  const module = new SourceTextModule('export * as screens from "./screens.js"; export * as top from "./chat-top.js"; export * as commands from "./commands.js"; export { default as SidePeek } from "./side-peek.js"; export { default as PanelPeek } from "./panel-peek.js"; export { default as Code, openCode } from "./code.js"; export { default as Activity } from "./activity.js";', { context });
   await module.link(load);
   await module.evaluate();
   return { ...module.namespace, tree, state, calls, node: (id) => find(tree, id) };
@@ -215,6 +215,22 @@ test("⌘⌥B opens a closed panel at the first press, even when the other layou
   assert.equal(f.node("panel").hidden, false);
   f.commands.togglePanel("files");
   assert.equal(f.node("panel").hidden, true);
+});
+
+test("Files left open shows Herdr's own on another machine's space, which reads that machine, and cockpit's back here", async () => {
+  const spaces = [{ id: "here", active: true }, { id: "there", machine: "vps", active: false }];
+  const f = await fixture({ spaces });
+  const go = (id) => spaces.forEach((s) => (s.active = s.id === id));
+  const bar = Object.create(f.Activity.prototype);
+  const shown = () => (bar.follow(), bar.follow(), f.node("panel-body").active);
+  f.commands.openPanel("files");
+  assert.equal(shown(), "project-files");
+  go("there");
+  assert.equal(shown(), "files");
+  go("here");
+  assert.equal(shown(), "project-files");
+  f.node("panel-body").active = "changes";
+  assert.equal(shown(), "changes", "Herdr's own, picked on purpose here, is left alone");
 });
 
 test("the agent drawer's list keeps its rows' height and scrolls, its places and settings under it", async () => {

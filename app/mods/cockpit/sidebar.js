@@ -165,56 +165,78 @@ export default class Sidebar {
     for (const r of rowsOf(value)) if (was.has(r.terminal) && was.get(r.terminal) !== r.stage) this.flashes.start(cx, r.terminal, stageColor(r.stage));
   }
 
+  /** Whether a machine is connected: nothing is asked of one that is not, and what it last said stays drawn. */
+  reachable(name) {
+    return this.machineList.some((m) => m.name === name && m.state === "connected");
+  }
+
+  /** Runs a lookup, one at a time on other machines: each start costs the draw it is in, and dozens came due together. */
+  lookup(on, ask) {
+    if (!on) return ask();
+    const asked = (this.asking ?? Promise.resolve()).then(ask);
+    this.asking = asked.catch(() => {});
+    return asked;
+  }
+
   /** Each space's repo, for nesting worktrees under their checkout: asked of git once per folder. */
-  repoOf(cwd, cx) {
-    if (!cwd || this.repos.has(cwd)) return this.repos.get(cwd) ?? null;
-    this.repos.set(cwd, null);
+  repoOf(cwd, cx, on = null) {
+    const key = on ? `${on}:${cwd}` : cwd;
+    if (!cwd || this.repos.has(key)) return this.repos.get(key) ?? null;
+    if (on && !this.reachable(on)) return null;
+    this.repos.set(key, null);
     cx.spawn(async (cx) => {
       try {
-        const r = await exec("git", ["rev-parse", "--path-format=absolute", "--show-toplevel", "--git-common-dir"], { cwd });
+        const r = await this.lookup(on, () => exec("git", ["rev-parse", "--path-format=absolute", "--show-toplevel", "--git-common-dir"], { cwd, on }));
         if (r.code !== 0) return;
         const [top, common] = r.stdout.trim().split("\n");
-        this.repos.set(cwd, { common, top, linked: common !== `${top}/.git` });
+        this.repos.set(key, { common, top, linked: common !== `${top}/.git` });
         cx.notify();
-      } catch {}
+      } catch {
+        // A connection that dropped says nothing about the folder: another machine's is asked again later.
+        if (on) cx.timer.after(30_000, (cx) => (this.repos.delete(key), cx.notify()));
+      }
     });
     return null;
   }
 
   /** What a saved 2code folder is: a repository, or a group of the repositories one level down; asked again every 30 s. */
-  folderOf(path, cx) {
-    const known = this.folders.get(path);
+  folderOf(path, cx, on = null) {
+    const key = on ? `${on}:${path}` : path;
+    const known = this.folders.get(key);
     if (known && (known.busy || (Date.now() - known.at < 30_000 && known.at > this.stale))) return known.kind;
-    this.folders.set(path, { kind: known?.kind, at: known?.at ?? 0, busy: true });
+    if (on && !this.reachable(on)) return known?.kind;
+    this.folders.set(key, { kind: known?.kind, at: known?.at ?? 0, busy: true });
     cx.spawn(async (cx) => {
       let kind = known?.kind;
       try {
         // Its real path first (git gives real paths), then "repo", or the repositories one level down.
         const script = 'cd "$1" 2>/dev/null || exit 0; pwd -P; if [ -e .git ]; then echo repo; else for d in ./*/; do [ -d "$d.git" ] && (cd "$d" && pwd -P); done; fi; true';
-        const r = await exec(await hub.tool("sh"), ["-c", hub.shellScript(script), "cockpit", path]);
+        const r = on ? await this.lookup(on, () => hub.remoteShell(on, script, path)) : await exec(await hub.tool("sh"), ["-c", hub.shellScript(script), "cockpit", path]);
         if (r.code === 0) {
           const [real, ...lines] = r.stdout.split("\n").filter(Boolean);
           kind = !real ? { kind: "missing" } : lines[0] === "repo" ? { kind: "repo", real } : { kind: "group", real, children: lines };
         }
       } catch {}
-      this.folders.set(path, { kind, at: Date.now(), busy: false });
+      this.folders.set(key, { kind, at: Date.now(), busy: false });
       if (JSON.stringify(kind) !== JSON.stringify(known?.kind)) cx.notify();
     });
     return known?.kind;
   }
 
   /** A repository's checkouts, main and worktrees, by its git common dir: asked of git again at most every 30 s. */
-  worktreesOf(common, cx) {
-    const known = this.worktrees.get(common);
+  worktreesOf(common, cx, on = null) {
+    const key = on ? `${on}:${common}` : common;
+    const known = this.worktrees.get(key);
     if (known && (known.busy || (Date.now() - known.at < 30_000 && known.at > this.stale))) return known.list;
-    this.worktrees.set(common, { list: known?.list, at: known?.at ?? 0, busy: true });
+    if (on && !this.reachable(on)) return known?.list;
+    this.worktrees.set(key, { list: known?.list, at: known?.at ?? 0, busy: true });
     cx.spawn(async (cx) => {
       let list = known?.list;
       try {
-        const r = await exec("git", ["worktree", "list", "--porcelain"], { cwd: mainOf(common) });
+        const r = await this.lookup(on, () => exec("git", ["worktree", "list", "--porcelain"], { cwd: mainOf(common), on }));
         if (r.code === 0) list = parseWorktrees(r.stdout);
       } catch {}
-      this.worktrees.set(common, { list, at: Date.now(), busy: false });
+      this.worktrees.set(key, { list, at: Date.now(), busy: false });
       if (JSON.stringify(list) !== JSON.stringify(known?.list)) cx.notify();
     });
     return known?.list;
@@ -696,7 +718,7 @@ export default class Sidebar {
     };
     const info = sp.map((s, i) => {
       const place = placeOf(s);
-      return { s, i, place, repo: s.machine ? null : this.repoOf(place, cx) };
+      return { s, i, place, repo: this.repoOf(place, cx, s.machine ?? null) };
     });
     const generation = `${sp.map((s) => s.id).join(",")}|${shared(CHANGED) ?? ""}`;
     if (generation !== this.generation) {
@@ -708,24 +730,27 @@ export default class Sidebar {
     const saved = (Array.isArray(shared("2code.projects")) ? shared("2code.projects") : [])
       .filter((p) => p && typeof p.path === "string")
       .map((p) => {
-        if (p.machine) return p;
-        const found = this.folderOf(p.path, cx);
-        if (found?.real && found.real !== p.path.replace(/\/+$/, "")) aliases.set(found.real, p.path.replace(/\/+$/, ""));
+        const found = this.folderOf(p.path, cx, p.machine ?? null);
+        if (found?.real && found.real !== p.path.replace(/\/+$/, "")) aliases.set(p.machine ? `${p.machine}:${found.real}` : found.real, p.path.replace(/\/+$/, ""));
         return { ...p, ...found, path: found?.real ?? p.path };
       });
     useAliases(aliases);
-    const commons = new Set(info.map((r) => r.repo?.common).filter(Boolean));
-    for (const p of saved) {
-      if (p.kind === "repo") commons.add(`${p.path}/.git`);
-      for (const c of p.children ?? []) commons.add(`${c}/.git`);
-    }
-    const checkouts = new Map();
-    for (const common of commons) {
-      const list = this.worktreesOf(common, cx);
-      if (list) checkouts.set(common, list);
-    }
-    const ordered = spaceTree(info, checkouts, saved, collapsed);
+    const treeOf = (on) => {
+      const commons = new Set(info.filter((r) => (r.s.machine ?? null) === on).map((r) => r.repo?.common).filter(Boolean));
+      for (const p of saved) {
+        if ((p.machine ?? null) !== on) continue;
+        if (p.kind === "repo") commons.add(`${p.path}/.git`);
+        for (const c of p.children ?? []) commons.add(`${c}/.git`);
+      }
+      const checkouts = new Map();
+      for (const common of commons) {
+        const list = this.worktreesOf(common, cx, on);
+        if (list) checkouts.set(common, list);
+      }
+      return spaceTree(info, checkouts, saved, collapsed, on);
+    };
     const machineNames = [...new Set([...sp.map(s => s.machine).filter(Boolean), ...machines().map(m => m.name).filter(Boolean), ...this.machineList.map(m => m.name)])].sort();
+    const ordered = [null, ...machineNames].flatMap(treeOf);
     const row = ({ s, i, tree, depth, linked, label: checkout, shared: crowded, top, repoMain, branch }) => {
       const named = label({ s, tree, checkout, crowded });
       const on = s.active && (shared("cockpit.app") ?? "work") === "work";
@@ -783,7 +808,7 @@ export default class Sidebar {
         .child(div().flex_1())
         .when(Boolean(s.branch) && !["main", "master"].includes(s.branch) && s.branch !== named, (e) => e.child(div().max_w(96).truncate().text_size(TEXT.xs).text_color(k.dim).child(s.branch)))
         .when(urgent, (e) => e.child(div().size(7).flex_none().rounded(4).bg(statusColor(k, agentStatus(s.status)))))
-        .when(tree && this.hover.is(`space-${s.id}`), (e) => e.child(this.menuButton(k, `space-more-${s.id}`, "Checkout actions", () => checkoutMenu({ path: top, main: repoMain, linked, branch, space: s.id }))))
+        .when(tree && this.hover.is(`space-${s.id}`), (e) => e.child(this.menuButton(k, `space-more-${s.id}`, "Checkout actions", () => checkoutMenu({ path: top, main: repoMain, linked, branch, space: s.id, machine: s.machine }))))
         .when(hasTerms(s), (e) => e.child(this.foldButton(k, s, folded))), `space-${s.id}`);
     };
     // Under its repository a space shows its checkout's branch, and what its agent works on when the checkout has several.
@@ -792,7 +817,7 @@ export default class Sidebar {
     const label = ({ s, tree, checkout, crowded }) => (!tree || s.named ? s.name : (crowded && topics.get(s.id)) || checkout || s.branch || s.name);
     const checkoutRow = (r) =>
       this.hover.track(h_flex()
-        .id(`space-checkout-${r.path}`)
+        .id(`space-checkout-${r.key}`)
         .h(26)
         .pl(8 + r.depth * 22)
         .pr(8)
@@ -807,14 +832,14 @@ export default class Sidebar {
         .on_mouse_down("left", (e) => this.freshPress(e))
         .on_click((_e, cx) => {
           if (this.buttonPressed()) return;
-          run("space.new", { folder: r.path });
+          folderTerminal(r.path, r.machine);
           cx.notify();
         })
-        .on_mouse_down("right", () => checkoutMenu({ path: r.path, main: r.repoMain, linked: !r.main, branch: r.branch }))
+        .on_mouse_down("right", () => checkoutMenu({ path: r.path, main: r.repoMain, linked: !r.main, branch: r.branch, machine: r.machine }))
         .child(Icon("git-branch", { size: 13, color: k.dim }))
         .child(div().flex_shrink_1().min_w(0).truncate().child(r.name))
         .child(div().flex_1())
-        .when(this.hover.is(`checkout-${r.path}`), (e) => e.child(this.menuButton(k, `checkout-more-${r.path}`, "Checkout actions", () => checkoutMenu({ path: r.path, main: r.repoMain, linked: !r.main, branch: r.branch })))), `checkout-${r.path}`);
+        .when(this.hover.is(`checkout-${r.key}`), (e) => e.child(this.menuButton(k, `checkout-more-${r.key}`, "Checkout actions", () => checkoutMenu({ path: r.path, main: r.repoMain, linked: !r.main, branch: r.branch, machine: r.machine })))), `checkout-${r.key}`);
     const toggle = (key) => {
       const next = new Set(collapsed);
       next.has(key) ? next.delete(key) : next.add(key);
@@ -823,10 +848,10 @@ export default class Sidebar {
     const PALETTE = ["#22a99a", "#e3814f", "#5b8def", "#8b7cf6", "#3fae6a", "#d9649a"];
     // A group or repository header drags among its siblings; the drop writes the order into 2code's project list.
     // Without 2code's list the grouping is guessed, and writing an order would start a list that ungroups the rest.
-    const draggable = saved.length > 0;
+    const draggable = saved.some((p) => !p.machine);
     const siblings = (key) => {
       const r = ordered.find((x) => x.key === key);
-      return r ? ordered.filter((x) => (x.kind === "group" || x.kind === "repo") && x.parent === r.parent) : [];
+      return r && !r.machine ? ordered.filter((x) => !x.machine && (x.kind === "group" || x.kind === "repo") && x.parent === r.parent) : [];
     };
     const indexIn = (key) => siblings(key).findIndex((x) => x.key === key);
     const drop = (from, to) => {
@@ -849,7 +874,7 @@ export default class Sidebar {
         .text_size(r.kind === "group" ? TEXT.sm : TEXT.base)
         .text_color(k.mutedFg)
         .hover((st) => st.bg(k.accent).text_color(k.foreground))
-        .tooltip(`${r.path}  (click to ${r.open ? "fold" : "unfold"}${draggable ? ", drag to move" : ""}, right-click for more)`)
+        .tooltip(`${r.path}  (click to ${r.open ? "fold" : "unfold"}${draggable && !r.machine ? ", drag to move" : ""}, right-click for more)`)
         .when(this.hdrag?.from === r.key && this.hdrag?.over !== r.key, (e) => e.opacity(0.5))
         .when(Boolean(this.hdrag && this.hdrag.over === r.key && this.hdrag.from !== r.key), (e) =>
           e.child(div().absolute().left(0).right(0).h(2).bg(k.ring).when(indexIn(this.hdrag.from) < indexIn(r.key), (l) => l.bottom(0)).when(indexIn(this.hdrag.from) > indexIn(r.key), (l) => l.top(0))),
@@ -880,8 +905,8 @@ export default class Sidebar {
         )
         .child(div().flex_shrink_1().min_w(0).truncate().font_medium().child(r.name))
         .child(div().flex_1())
-        .when(this.hover.is(`head-${r.key}`) && r.kind === "group", (e) => e.child(this.menuButton(k, `head-terminal-${r.key}`, "New terminal in this folder", () => folderTerminal(r.path), "terminal")))
-        .when(this.hover.is(`head-${r.key}`) && r.kind === "repo", (e) => e.child(this.menuButton(k, `head-new-${r.key}`, "New worktree", () => newWorktree(r.path).catch(() => {}), "plus")))
+        .when(this.hover.is(`head-${r.key}`) && r.kind === "group", (e) => e.child(this.menuButton(k, `head-terminal-${r.key}`, "New terminal in this folder", () => folderTerminal(r.path, r.machine), "terminal")))
+        .when(this.hover.is(`head-${r.key}`) && r.kind === "repo" && !r.machine, (e) => e.child(this.menuButton(k, `head-new-${r.key}`, "New worktree", () => newWorktree(r.path).catch(() => {}), "plus")))
         .when(this.hover.is(`head-${r.key}`), (e) => e.child(this.menuButton(k, `head-more-${r.key}`, r.kind === "group" ? "Folder actions" : "Repository actions", () => (r.kind === "group" ? groupMenu(r) : repoMenu(r)))))
         .when(!r.open && !this.hover.is(`head-${r.key}`), (e) => e.child(div().text_size(TEXT.xs).text_color(k.dim).child(String(r.count))))
         .child(h_flex().size(18).flex_none().items_center().justify_center().child(Icon(r.open ? "chevron-down" : "chevron-right", { size: 12, color: k.dim }))), `head-${r.key}`);

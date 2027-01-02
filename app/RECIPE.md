@@ -147,7 +147,8 @@ dark theme); type is the theme's UI font at 13px, monospace for branches, refs a
   - opens a TCP connection to the hub on `127.0.0.1` (port and token from `hub.json`); nothing else reaches the
     network but `curl` fetching a show picture an agent gives by URL;
   - runs the `cockpit` binary (through `env`, on the install's HOME; `cockpit focus update` for the update tag),
-    `git` (a space's repo, the code view), `hc machine ls` (Open in editor on another machine),
+    `git` (a space's repo, the code view), `git` and `sh` on a connected machine (its spaces' repos), `hc machine ls`
+    (the sidebar's machines, Open in editor on another machine),
     `~/.local/bin/herdr-app do pane.split` (the code view), the
     editor from the config's `editor` (`code`, `cursor`, `zed`, …; `code -g` from the code view; on macOS
     `open -a <app>` when its command isn't on the PATH), `open` on macOS, `xdg-open` on Linux and `cmd /c start` on

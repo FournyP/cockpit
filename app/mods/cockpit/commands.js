@@ -16,7 +16,7 @@ import { openStart } from "./start.js";
 import { keyed, take } from "./person.js";
 import { openMenu } from "./ui.js";
 import { undoToast } from "./agentsui.js";
-import { projectPanels } from "./projects.js";
+import { projectPanels, onMachine } from "./projects.js";
 import { MOD } from "./mod.js";
 import { repoCommand } from "./repos.js";
 
@@ -210,12 +210,12 @@ export const PANELS = { show: "show", review: "review", runbook: "runbook-panel"
 
 /**
  * The panel a name shows: cockpit's Files and Changes, which follow the projects the chat's agent works in, where the
- * layout has them and `chat.projectPanels` is on, else Herdr's.
+ * layout has them and `chat.projectPanels` is on, else Herdr's, which also show a space on another machine.
  */
 export function panelChild(name, tree) {
   const child = PANELS[name] ?? name;
   const ours = `project-${child}`;
-  return (child === "files" || child === "changes") && projectPanels() && nodeOf(ours, tree) ? ours : child;
+  return (child === "files" || child === "changes") && projectPanels() && !onMachine() && nodeOf(ours, tree) ? ours : child;
 }
 
 /** Whether the side panel is open, and on what, as last set; `panelOpen` reads what the shown layout really does. */

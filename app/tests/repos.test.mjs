@@ -50,6 +50,56 @@ test("the project list adds once, removes, moves before another and orders a gro
   assert.deepEqual(plain(r.orderedChildren(list, ROOT, [`${ROOT}/web`, `${ROOT}/api`]))[0], { path: ROOT, machine: null, order: [`${ROOT}/web`, `${ROOT}/api`] });
 });
 
+test("the same folder saved here and on another machine is taken off the list on one machine only", async () => {
+  const r = await load();
+  const list = [{ path: ROOT, machine: null }, { path: ROOT, machine: "vps" }, { path: "/code", machine: "vps" }];
+  assert.deepEqual(plain(r.withoutProject(list, ROOT)).map((p) => p.machine), ["vps", "vps"]);
+  assert.deepEqual(plain(r.withoutProject(list, ROOT, "vps")), [list[0], list[2]]);
+  r.useAliases(new Map([["vps:/mnt/code", "/code"]]));
+  assert.deepEqual(plain(r.withoutProject(list, "/mnt/code", "vps")), list.slice(0, 2), "a saved symlink is found by its real path");
+});
+
+test("another machine's menus open terminals, the editor and git on that machine, and pin its folders with it", async () => {
+  const runs = [], menus = [], edited = [], gits = [];
+  let list = [{ path: ROOT, machine: null }];
+  const r = await load({
+    herdr: {
+      run: (name, args) => runs.push([name, args]),
+      shared: () => list,
+      setShared: (_key, value) => (list = value),
+      exec: async (_bin, args, options) => (gits.push([args[0], options.on]), { code: 0, stdout: "", stderr: "" }),
+    },
+    "./ui.js": { openMenu: (items) => menus.push(items.filter((i) => i && i !== "separator")) },
+    "./editor.js": { openInEditor: async (...args) => (edited.push(args), null) },
+  });
+  const { cx, settled } = context();
+  const pick = async (label) => {
+    r.repoCommand(menus.at(-1).find((i) => i.label === label).command.slice("repo:".length), cx, { person: true });
+    await settled();
+  };
+  const labels = () => plain(menus.at(-1)).map((i) => i.label);
+  const at = { folder: ROOT, machine: "vps" };
+
+  r.repoMenu({ path: ROOT, machine: "vps" });
+  assert.deepEqual(labels(), ["New terminal", "Open in editor", "Copy path", "Keep in the list"], "saved here is not saved there");
+  await pick("New terminal");
+  await pick("Open in editor");
+  await pick("Keep in the list");
+  assert.deepEqual(plain(runs), [["space.new", at]]);
+  assert.deepEqual(edited, [[ROOT, "vps"]]);
+  assert.deepEqual(plain(list), [{ path: ROOT, machine: null }, { path: ROOT, machine: "vps" }]);
+  r.groupMenu({ path: ROOT, machine: "vps" });
+  assert.equal(labels().at(-1), "Remove from the list");
+
+  r.checkoutMenu({ path: ROOT, main: ROOT, machine: "vps" });
+  assert.deepEqual(labels(), ["Open a space here", "New terminal", "Open in editor", "Copy path", "Switch branch…"], "a checkout is no project to keep");
+  await pick("Switch branch…");
+  assert.deepEqual(gits, [["for-each-ref", "vps"]]);
+  r.checkoutMenu({ path: ROOT, main: ROOT, machine: "vps", space: "s1" });
+  await pick("New terminal");
+  assert.deepEqual(plain(runs.at(-1)), ["tab.new", { space: "s1", folder: ROOT }], "a tab in the space already there");
+});
+
 test("a 2code.json reads its scripts as lines and its named templates, and a script stops at its first failing line", async () => {
   const r = await load();
   const c = plain(r.projectConfig({ setup_script: [" go mod download ", ""], init_script: "nope", terminal_templates: [{ name: "Dev", cwd: "web", commands: ["bun dev"] }, { name: " " }] }));
@@ -76,7 +126,7 @@ test("a repo command acts only with the key its menu minted", async () => {
   assert.deepEqual(runs, [], "sent from outside the window, it does nothing");
   r.repoCommand(arg, cx, { person: true });
   await settled();
-  assert.deepEqual(plain(runs), [["space.new", { folder: `${ROOT}/api` }]]);
+  assert.deepEqual(plain(runs), [["space.new", { folder: `${ROOT}/api`, machine: "" }]]);
 });
 
 test("a folder's menu opens a terminal in the folder first, with no 2code.json read there", async () => {
@@ -93,7 +143,7 @@ test("a folder's menu opens a terminal in the folder first, with no 2code.json r
   const { cx, settled } = context();
   r.repoCommand(first.command.slice("repo:".length), cx, { person: true });
   await settled();
-  assert.deepEqual(plain(runs), [["space.new", { folder: ROOT }]]);
+  assert.deepEqual(plain(runs), [["space.new", { folder: ROOT, machine: "" }]]);
   assert.deepEqual(read, []);
 });
 

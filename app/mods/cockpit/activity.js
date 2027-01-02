@@ -32,12 +32,25 @@ function present(item, tree) {
 }
 
 export default class Activity {
-  init() {
+  init(_props, cx) {
+    // Files and Changes left open follow the space to another machine and back.
+    cx.timer.every(500, () => this.follow());
     // The tab bar restores a space's panel only among these, so the cockpit's own panels survive a space switch.
     const panels = shared("workspace.panels");
     const want = [...Object.values(PANELS), "project-files", "project-changes"];
     const have = Array.isArray(panels) ? panels : ["files", "changes"];
     if (want.some((p) => !have.includes(p))) setShared("workspace.panels", [...new Set([...have, ...want])]);
+  }
+
+  follow() {
+    const active = findNode(layout(), "panel-body")?.active;
+    const name = ["files", "changes"].find((n) => active === n || active === `project-${n}`);
+    const child = name && panelChild(name);
+    // Herdr's own, opened on purpose on this computer, is left alone.
+    if (!name) return;
+    if (child === active) return void (this.swapped = active === name);
+    if (active === name && !this.swapped) return;
+    run("layout.select", { stack: "panel-body", child });
   }
 
   /** Another layout has no such panels: its tab bar would try to restore one and fail. */

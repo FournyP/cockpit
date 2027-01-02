@@ -130,17 +130,19 @@ test("a collapsed repository or group hides what it holds and counts it", () => 
   assert.deepEqual(shape(spaceTree(info, checkouts, [{ path: ROOT }], new Set([`g:${ROOT}`]))), ["group:acme"]);
 });
 
-test("a remote machine's spaces stay flat and keep their machine", () => {
+test("each machine's spaces come in its own tree, flat until git names their repository", () => {
   reset();
   const info = [
     space("api", `${ROOT}/api`, null, { machine: "build-box" }),
     space("web", `${ROOT}/web`, main(`${ROOT}/web`), { branch: "main" }),
     space("one", `${ROOT}/web-trees/one`, tree(`${ROOT}/web`, `${ROOT}/web-trees/one`), { branch: "one" }),
   ];
-  const rows = spaceTree(info, new Map(), NONE);
-  assert.deepEqual(shape(rows), ["space:api", "repo:web", "  space:main", "  space:one"]);
-  assert.equal(rows[0].machine, "build-box");
-  assert.equal(rows[1].machine, null);
+  const here = spaceTree(info, new Map(), NONE);
+  assert.deepEqual(shape(here), ["repo:web", "  space:main", "  space:one"]);
+  assert.equal(here[0].machine, null);
+  const there = spaceTree(info, new Map(), NONE, new Set(), "build-box");
+  assert.deepEqual(shape(there), ["space:api"]);
+  assert.equal(there[0].machine, "build-box");
 });
 
 test("a bare repository lists only its worktrees, with no main checkout to open", () => {
@@ -155,4 +157,27 @@ test("each group and repository header names the group it sits in, for dragging 
   const info = [space("api", `${ROOT}/api`, main(`${ROOT}/api`)), space("dotfiles", "/home/maya/dotfiles", main("/home/maya/dotfiles"))];
   const rows = spaceTree(info, new Map(), [{ path: ROOT }, { path: "/home/maya/dotfiles", kind: "repo" }]).filter((r) => r.kind !== "space");
   assert.deepEqual(rows.map((r) => [r.kind, r.path, r.parent]), [["group", ROOT, null], ["repo", `${ROOT}/api`, ROOT], ["repo", "/home/maya/dotfiles", null]]);
+});
+
+test("another machine's repositories nest under their folder, apart from this computer's on the same paths", () => {
+  reset();
+  const saved = [
+    { path: ROOT, machine: null, kind: "group", children: [`${ROOT}/api`] },
+    { path: ROOT, machine: "vps", kind: "group", children: [`${ROOT}/api`, `${ROOT}/web`] },
+  ];
+  const info = [space("web", `${ROOT}/web`, main(`${ROOT}/web`), { machine: "vps" })];
+  const here = spaceTree(info, new Map(), saved);
+  const there = spaceTree(info, new Map(), saved, new Set(), "vps");
+  assert.deepEqual(shape(here), ["group:acme", "  repo:api", "    checkout:api"]);
+  assert.deepEqual(shape(there), ["group:acme", "  repo:web", "    space:web", "  repo:api", "    checkout:api"]);
+  assert.ok(there.every((r) => r.machine === "vps"));
+  assert.equal(there.some((r) => here.some((x) => x.key === r.key)), false);
+});
+
+test("folding a folder on one machine leaves the same path open on the other", () => {
+  reset();
+  const saved = [null, "vps"].map((machine) => ({ path: ROOT, machine, kind: "group", children: [`${ROOT}/api`] }));
+  const open = (folded, machine) => spaceTree([], new Map(), saved, new Set([folded]), machine)[0].open;
+  assert.deepEqual([open(`g:${ROOT}`, null), open(`g:${ROOT}`, "vps")], [false, true]);
+  assert.deepEqual([open(`vps:g:${ROOT}`, null), open(`vps:g:${ROOT}`, "vps")], [true, false]);
 });
