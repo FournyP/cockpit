@@ -7,7 +7,7 @@ import { h_flex, v_flex, InputState } from "gpui-base";
 import { run, notify, openOverlay, agents, shared, setShared } from "herdr";
 import * as hub from "./hub.js";
 import { sharing } from "./feed.js";
-import { rowsOf, answerPayload, changed, CHANGED, agentStatus } from "./fleet.js";
+import { rowsOf, elsewhere, answerPayload, changed, CHANGED, agentStatus } from "./fleet.js";
 import { tokens, alpha, TEXT, RADIUS, Icon, Spinner, ChoiceKey, Badge, Button, Checkbox, Chip, Mono, Markdown, TextField, dur, openMenu, iconOf, keysIn } from "./ui.js";
 import { showWork, layoutName, readInChat, pinChat, PENDING_VIEW } from "./screens.js";
 import { QuotaGroups } from "./usage.js";
@@ -413,8 +413,8 @@ export class AgentsModel {
         dismissable(row) && { label: "Dismiss until it asks again", icon: "x", command: c("dismiss", row.wait ?? "") },
         row.dismissed && !row.remote && { label: "Bring back to Needs you", icon: "undo", command: c("restore") },
         "separator",
-        { label: "Fork to a new tab", icon: "git-fork", command: c("fork", "tab") },
-        { label: "Fork to the right", icon: "square-split", command: c("fork", "right") },
+        !elsewhere(row) && { label: "Fork to a new tab", icon: "git-fork", command: c("fork", "tab") }, // its session is on that machine
+        !elsewhere(row) && { label: "Fork to the right", icon: "square-split", command: c("fork", "right") },
         { label: pinned ? "Unpin" : "Pin to the top", icon: pinned ? "pin-off" : "pin", command: c("pin") },
       ],
       { width: 230 },

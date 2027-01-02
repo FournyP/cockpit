@@ -227,6 +227,9 @@ test("Files left open shows Herdr's own on another machine's space, which reads 
   assert.equal(shown(), "project-files");
   go("there");
   assert.equal(shown(), "files");
+  f.state.set("cockpit.panel.where", { cwd: "/acme/api", repos: [] });
+  assert.equal(shown(), "project-files", "the chat's agent is on this computer: its folder shows");
+  f.state.delete("cockpit.panel.where");
   go("here");
   assert.equal(shown(), "project-files");
   f.node("panel-body").active = "changes";

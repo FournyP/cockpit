@@ -486,6 +486,8 @@ function startSession(cx, person) {
   const known = (lent()?.agents ?? []).find((r) => r.address === subject() || r.terminal === subject());
   const cwd = here?.folder || known?.cwd;
   if (!cwd) return notify({ title: "Nowhere to start it", body: "The space in front has no folder.", level: "info" });
+  // The hub starts it on this computer, where that folder is another one or none.
+  if (here?.machine) return notify({ title: "Could not start it", body: `cockpit starts sessions on this computer, and this space is on ${here.machine}: start the agent in its terminal.`, level: "info" });
   if (!person) return openMenu([{ label: `Start a session in ${cwd.split("/").pop() || cwd}`, icon: "bot", command: "session" }], { width: 280, clickOnly: true });
   cx.spawn(async (cx) => {
     // The first agent of the table cockpit can drive: the hub picks it.

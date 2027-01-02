@@ -163,6 +163,15 @@ test("a link from a window command opens a web page, never a file or an app", as
   assert.deepEqual(plain(urls), ["https://acme.example/dash"]);
 });
 
+test("`session` in a space on another machine starts nothing here and says why", async () => {
+  const { mod, acts, overlays, notices } = await fixture({ layout: "cockpit-chat", shown: "chat", spacesList: [{ id: "s1", active: true, machine: "vps", folder: "/src/api", tabs: [] }] });
+  const { cx, settled } = context();
+  mod.runCommand("session", cx, "cockpit-chat");
+  await settled();
+  assert.equal(acts.length + overlays.length, 0);
+  assert.match(notices.at(-1).body, /this space is on vps/);
+});
+
 test("a bare `session` opens a menu naming the start; picked from it, with its key, the session starts", async () => {
   const { mod, acts, overlays } = await fixture({ layout: "cockpit-chat", shown: "chat", spacesList: [{ id: "s1", active: true, folder: "/Users/me/code/api", tabs: [] }] });
   const { cx, settled } = context();

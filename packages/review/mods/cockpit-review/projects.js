@@ -1,5 +1,6 @@
 // Where the side panel's Files and Changes look: the folder of the agent the chat reads and the git repositories it
-// works in, the latest first, so an agent started at a root of several projects shows the one it changed.
+// works in, the latest first, so an agent started at a root of several projects shows the one it changed. They read this
+// computer only: on another machine's space Herdr's own Files and Changes show instead (`onMachine`).
 
 import { exec, focused, panes, readTextFile, shared, setShared, spaces, window as win } from "herdr";
 import * as hub from "./hub.js";

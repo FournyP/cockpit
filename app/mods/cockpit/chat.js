@@ -18,7 +18,8 @@ import { openPanel } from "./status.js";
 import { AgentsModel, PlanCard, QuestionCard, DialogCard, UndoRow, oneTimeKey, pendView } from "./agentsui.js";
 import { inFront, windowHidden } from "./front.js";
 import { CHAT_SUBJECT, CHAT_PIN, CHAT_ASK, pinChat, frontAgent } from "./screens.js";
-import { childTerminals } from "./fleet.js";
+import { childTerminals, elsewhere } from "./fleet.js";
+export { elsewhere };
 import { followInReview } from "./review.js";
 import { showWhere } from "./projects.js";
 import { windowsWords, forAccount } from "./usage.js";
@@ -270,13 +271,6 @@ export function runningWord(row) {
   const kinds = new Set((row.tasks ?? []).filter((t) => t.state === "running").map((t) => t.kind));
   const what = kinds.size === 1 && kinds.has("background") ? "background job" : kinds.size === 1 && kinds.has("workflow") ? "workflow" : "subagent";
   return `${n} ${what}${n > 1 ? "s" : ""} running`;
-}
-
-/** The machine an agent runs on when its terminal is another machine's (`runner/t7`) and this hub reads it from here, so
- * its transcript is not on this one; null otherwise, a remote desk's rows included since their own hub reads them. */
-export function elsewhere(row) {
-  const address = String(row?.terminal ?? "").replace(/^app:/, "");
-  return !row?.remote && address.includes("/") ? address.slice(0, address.indexOf("/")) : null;
 }
 
 /** Seconds between two RFC 3339 stamps, or null when either is missing or unreadable. */

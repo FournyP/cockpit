@@ -100,6 +100,19 @@ test("another machine's menus open terminals, the editor and git on that machine
   assert.deepEqual(plain(runs.at(-1)), ["tab.new", { space: "s1", folder: ROOT }], "a tab in the space already there");
 });
 
+test("a repository's New terminal opens on this computer, whatever machine's space is in front", async () => {
+  const runs = [], menus = [];
+  const r = await load({
+    herdr: { run: (name, args) => runs.push([name, args]), shared: () => [], spaces: () => [{ id: "s1", machine: "vps", active: true }], readTextFile: async () => null },
+    "./ui.js": { openMenu: (items) => menus.push(items.filter(Boolean)) },
+  });
+  r.repoMenu({ path: ROOT });
+  const { cx, settled } = context();
+  r.repoCommand(menus[0].find((i) => i.label === "New terminal").command.slice("repo:".length), cx, { person: true });
+  await settled();
+  assert.deepEqual(plain(runs), [["space.new", { folder: ROOT, machine: "" }]]);
+});
+
 test("a 2code.json reads its scripts as lines and its named templates, and a script stops at its first failing line", async () => {
   const r = await load();
   const c = plain(r.projectConfig({ setup_script: [" go mod download ", ""], init_script: "nope", terminal_templates: [{ name: "Dev", cwd: "web", commands: ["bun dev"] }, { name: " " }] }));

@@ -239,6 +239,13 @@ export function refuseRemoteAgent(agent) {
   return true;
 }
 
+/** The machine an agent runs on when its terminal is another machine's (`runner/t7`) and this hub reads it from here, so
+ * its transcript is not on this one; null otherwise, a remote desk's rows included since their own hub reads them. */
+export function elsewhere(row) {
+  const address = String(row?.terminal ?? "").replace(/^app:/, "");
+  return !row?.remote && address.includes("/") ? address.slice(0, address.indexOf("/")) : null;
+}
+
 /** The live terminals an agent started under its own (`hc run`), by their parent's address; none on a remote desk. */
 export function childTerminals(address) {
   if (!address || String(address).includes("/")) return [];

@@ -161,7 +161,7 @@ test("a space's repository is asked of its own machine, only while connected, an
   assert.equal(later.length, 0, "a folder outside git is an answer, not a failure");
 });
 
-test("another machine is asked one thing at a time, and a lookup that fails does not hold the next", async () => {
+test("each other machine is asked one thing at a time, and a lookup that fails or waits holds no other machine", async () => {
   const { default: Sidebar } = await load("./sidebar.js", { net: { default: {} }, herdr: {} });
   const sidebar = Object.create(Sidebar.prototype);
   const started = [], ends = [];
@@ -169,6 +169,7 @@ test("another machine is asked one thing at a time, and a lookup that fails does
   const first = ask("a"), second = ask("b");
   await null;
   assert.deepEqual(started, ["a"]);
+  assert.equal(await sidebar.lookup("runner", async () => "at once"), "at once");
   ends[0].fail(new Error("connection lost"));
   await assert.rejects(first);
   await new Promise(setImmediate);

@@ -170,11 +170,11 @@ export default class Sidebar {
     return this.machineList.some((m) => m.name === name && m.state === "connected");
   }
 
-  /** Runs a lookup, one at a time on other machines: each start costs the draw it is in, and dozens came due together. */
+  /** Runs a lookup, one at a time on each other machine: each start costs the draw it is in, and dozens came due together. */
   lookup(on, ask) {
     if (!on) return ask();
-    const asked = (this.asking ?? Promise.resolve()).then(ask);
-    this.asking = asked.catch(() => {});
+    const asked = (this.asking?.[on] ?? Promise.resolve()).then(ask);
+    (this.asking ??= {})[on] = asked.catch(() => {});
     return asked;
   }
 

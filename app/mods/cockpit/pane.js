@@ -77,7 +77,7 @@ export default class PaneHeader {
     const actions = [
       // A local folder opens in any installed app; a remote one, or none found, in the config's editor only.
       p.cwd && (!this.machineOf(p) && this.apps.length ? act("oi", "code", "Open in…", () => openInMenu(p.cwd)) : act("ed", "code", `Open in ${this.editor}`, () => this.openEditor(p))),
-      p.terminal && isAgent(p) && act("fk", "git-fork", "Fork this session to a new tab", () => this.fork(p)),
+      p.terminal && isAgent(p) && !this.machineOf(p) && act("fk", "git-fork", "Fork this session to a new tab", () => this.fork(p)),
       // A Herdr that names panes says so with `name` (null until someone does).
       p.name !== undefined && act("rn", "pencil", "Rename", () => run("pane.rename", { pane })),
       act("sr", "columns", "Split right", () => run("pane.split", { direction: "right", pane })),

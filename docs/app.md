@@ -598,7 +598,7 @@ agent's own ⇧⇥ until its footer shows the mode picked (one that asks less go
 that types `/focus` once it rests.
 
 **Files, Git and Search** (`files.js`, `git.js`, `search.js`, `projects.js`). In Cockpit Chat the side panel's Files and
-Changes are cockpit's, unless `chat.projectPanels` is off; the Changes slot (⌃⌘5) holds the Git panel. The chat view's `session.repos` names the git repositories its agent
+Changes are cockpit's, unless `chat.projectPanels` is off or the space is on another machine, where Herdr's read its files; the Changes slot (⌃⌘5) holds the Git panel. The chat view's `session.repos` names the git repositories its agent
 works in, the latest first, as `[{path, name, branch?, branches?}]`: its folder's own and those its calls changed or
 went into (a file written, a `cd`, a path under its folder in a command), never one only read. The chat shares them
 with its folder (`cockpit.panel.where`); Files lists the folder as a tree opened down to each of them, marked, with a
